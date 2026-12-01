@@ -35,5 +35,5 @@
 
 ## 规则文件格式（`config/rules.yaml`）
 
-见 [rules.example.yaml](D:\蓝色大肥鱼\projects\config-forge\config\rules.example.yaml)，它只给了 3 条（覆盖 `required` / `range` / `unique` 三种 kind）。
-**剩下 9 条由你按上表补全。** 每条规则必须带 `id` / `kind` / `table` / `level` / `message` 字段，message 里用 `{record}` `{field}` `{value}` 占位。
+见 [rules.example.yaml]，它只给了 3 条（覆盖 `required` / `range` / `unique` 三种 kind）。
+

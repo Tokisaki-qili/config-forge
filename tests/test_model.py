@@ -127,7 +127,7 @@ def test_activity_from_row_ok():
     activity, errors = Activity.from_row(_activity_row())
     assert errors == []
     assert activity is not None
-    assert activity.name == "国庆签到"  # 中文不乱码
+    assert activity.name == "国庆签到"
     assert activity.start_time == datetime(2026, 10, 1)
     assert activity.weight == 0.8
 
