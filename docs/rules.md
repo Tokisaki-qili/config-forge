@@ -24,14 +24,14 @@
 | R09 | `datetime_order` | `activities.start_time` / `end_time` | `end_time <= start_time` | error | `activities 第 3 行：end_time(2026-10-04) 早于 start_time(2026-10-05)` |
 | R10 | `foreign_key` | `activities.reward_group`；`reward_groups.item_id` | 目标表不存在该键 | error | `activities 第 3 行：reward_group=RG-09 在 reward_groups 中不存在` |
 | R11 | `overlap` | `activities`（同 `type`，状态 ∈ {review, live}） | 两个活动时间区间重叠 | error | `ACT-0001 与 ACT-0004 同为 festival 且时间重叠 2026-10-01~2026-10-07` |
-| R12 | `soft_threshold` | `activities.weight` | `weight >= 0.95` 且 `type != festival` | warn | `activities 第 2 行：非节日活动 weight=0.98，体验过强，确认是否刻意` |
+| R12 | `soft_threshold` | `activities.weight` | `weight >= 0.95` 且 `type != festival` | warning | `activities 第 2 行：非节日活动 weight=0.98，体验过强，确认是否刻意` |
 
 ## 文案要求
 
 1. **说清是哪张表第几行（或主键）、哪个字段、什么值、期望什么**。只报 "invalid" 的报错等于没报。
 2. 不要暴露 Python 异常栈给策划；异常只在日志里。
 3. 一个字段多条规则命中时，按 R01→R02→R06→R04→R05 的顺序报，**别刷屏**（同一字段同类错误只报第一条）。
-4. 报告结尾给一行汇总：`3 张表 / 5 条记录 / error 8 / warn 1`。
+4. 报告结尾给一行汇总：`3 张表 / 5 条记录 / error 8 / warning 1`。
 
 ## 规则文件格式（`config/rules.yaml`）
 
