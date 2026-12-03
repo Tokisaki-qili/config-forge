@@ -26,6 +26,7 @@ class ParseError:
 class LoadResult:
     table: str = ""
     records: list[dict] = field(default_factory=list)
+    line_nos: list[int] = field(default_factory=list)
     errors: list[ParseError] = field(default_factory=list)
 
     @property
@@ -110,5 +111,6 @@ def load_table(name, spec, data_dir) -> LoadResult:
                 continue
             record = dict(zip(header, row))
             result.records.append(record)
+            result.line_nos.append(line_no)
 
     return result
