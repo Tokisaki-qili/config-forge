@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import pytest
+
+from config_forge.loader import SchemaError
 from config_forge.rules import load_rules
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -14,10 +17,6 @@ def test_load_real_rules():
     assert rules[0].kind == "required"
     assert rules[0].level == "error"
 
-
-
-import pytest
-from config_forge.loader import SchemaError
 
 
 def test_missing_kind_raises(tmp_path):
@@ -65,3 +64,21 @@ def test_params_keep_original_values():
     r01 = by_id["R01"]
     assert isinstance(r01.params["fields"], list)
     assert "min" not in r01.params
+
+
+def test_missing_rules_key_raises(tmp_path):
+    """只有 version、没有 rules 列表 → 结构错。"""
+    bad = tmp_path / "no_rules.yaml"
+    bad.write_text("version: 1\n", encoding="utf-8")
+
+    with pytest.raises(SchemaError):
+        load_rules(bad)
+
+
+def test_rule_item_not_dict_raises(tmp_path):
+    """rules 列表里塞了字符串而不是字典。"""
+    bad = tmp_path / "item_str.yaml"
+    bad.write_text('version: 1\nrules:\n  - "R01"\n', encoding="utf-8")
+
+    with pytest.raises(SchemaError):
+        load_rules(bad)

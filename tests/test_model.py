@@ -167,4 +167,10 @@ def test_activity_reports_all_bad_fields_at_once():
         _activity_row(weight="1.5x", max_claims="很多", min_level="")
     )
     assert activity is None
-    assert len(errors) == 3  # 三个字段一起报，不是遇到第一个就返回
+    assert len(errors) == 3
+
+def test_activity_bad_start_time():
+    row = _activity_row(start_time="2026/10/01 00:00:00")
+    obj, errors = Activity.from_row(row)
+    assert obj is None
+    assert any("start_time" in e for e in errors)

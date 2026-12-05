@@ -133,3 +133,50 @@ def test_blank_line_at_end_is_ignored(tmp_path):
     result = load_table("t", contract["tables"]["t"], tmp_path)
     assert result.row_count == 1
     assert result.errors == []
+
+def test_parse_error_str(tmp_path):
+    (tmp_path / "t.csv").write_text("a,b\n1,2,3\n", encoding="utf-8")   # 3 列，schema 说 2 列
+    spec = {"file": "t.csv", "primary_key": "a",
+            "columns": {"a": {"type": "string"}, "b": {"type": "string"}}}
+    result = load_table("t", spec, tmp_path)
+
+    assert len(result.errors) == 1
+    text = str(result.errors[0])
+    assert "第 2 行" in text
+    assert "「1,2,3」" in text or "列" in text
+
+
+def test_table_spec_not_dict_raises(tmp_path):
+    """tables 下面那张表的配置本身不是字典。"""
+    bad = tmp_path / "spec_str.yaml"
+    bad.write_text(
+        "version: 1\ntables:\n  activities: 我不是字典\n", encoding="utf-8"
+    )
+
+    with pytest.raises(SchemaError):
+        load_schema(bad)
+
+
+def test_columns_not_dict_raises(tmp_path):
+    """columns 写成了数字而不是字典。"""
+    bad = tmp_path / "columns_int.yaml"
+    bad.write_text(
+        "version: 1\ntables:\n  activities:\n    file: t.csv\n    columns: 123\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SchemaError):
+        load_schema(bad)
+
+
+def test_duplicate_header_is_warning(tmp_path):
+    """表头重复列名只提醒，不拦车。"""
+    (tmp_path / "t.csv").write_text("a,a\n1,2\n", encoding="utf-8")
+    spec = {"file": "t.csv", "primary_key": "a",
+            "columns": {"a": {"type": "string"}}}
+
+    result = load_table("t", spec, tmp_path)
+
+    assert len(result.errors) == 1
+    assert result.errors[0].level == "warning"
+    assert "重复列名" in result.errors[0].message

@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from config_forge.loader import LoadResult, SchemaError
 from config_forge.rules import Rule, Finding
+from config_forge.model import to_datetime, to_float, to_int
 
 def make_record_key(spec: dict, record: dict) -> str:
     pk = spec["primary_key"]
@@ -19,7 +20,7 @@ def check_required(record: dict, line_no: int, rule: Rule, spec: dict) -> list[F
                 kind=rule.kind,
                 table=rule.table,
                 row=line_no,
-                record_key=make_record_key(spec, record),
+                record_key=key,
                 field=field,
                 value=value,
                 expected="非空",
@@ -27,10 +28,6 @@ def check_required(record: dict, line_no: int, rule: Rule, spec: dict) -> list[F
             ))
 
     return findings
-
-HANDLERS: dict[str, Callable[[dict, int, Rule, dict], list[Finding]]] = {
-    "required": check_required,
-}
 
 def validate_table(spec: dict, result: LoadResult, rules: list[Rule]) -> list[Finding]:
     if len(result.records) != len(result.line_nos):
@@ -50,5 +47,47 @@ def validate_table(spec: dict, result: LoadResult, rules: list[Rule]) -> list[Fi
     return findings
 
 
+CONVERTERS = {
+    "int": to_int,
+    "float": to_float,
+    "datetime": to_datetime,
+}
 
 
+def check_type(record: dict, line_no: int, rule: Rule, spec: dict) -> list[Finding]:
+    columns = spec["columns"]
+    fields = rule.params.get("fields") or list(columns.keys())
+    findings: list[Finding] = []
+    key = make_record_key(spec, record)
+
+    for field in fields:
+        decl = columns.get(field)
+        if decl is None:
+            raise SchemaError(f"规则 {rule.id} 里的字段 {field!r} 不在 {rule.table} 的 schema 里")
+
+        declared = decl.get("type")
+        if declared == "string":
+            continue
+
+        convert = CONVERTERS.get(declared)
+        if convert is None:
+            raise SchemaError(f"schema 里 {field} 的 type={declared!r} 不认识")
+
+        raw = record.get(field, "")
+        if raw.strip() == "":
+            continue
+
+        value, err = convert(raw)
+        if err is not None:
+            findings.append(Finding(
+                id=rule.id, kind=rule.kind, table=rule.table, row=line_no,
+                record_key=key, field=field, value=raw,
+                expected=f"{declared}", level=rule.level,
+            ))
+
+    return findings
+
+HANDLERS: dict[str, Callable[[dict, int, Rule, dict], list[Finding]]] = {
+    "required": check_required,
+    "type": check_type,
+}
