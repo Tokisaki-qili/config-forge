@@ -155,3 +155,95 @@ def test_unknown_type_raises():
 
     with pytest.raises(SchemaError):
         validate_table({"primary_key": "a", "columns": {"a": {"type": "bool"}}}, result, [rule])
+
+
+def _range_spec():
+    return {
+        "primary_key": "id",
+        "columns": {"id": {"type": "string"}, "weight": {"type": "float"}},
+    }
+
+
+def _range_result(weight):
+    result = LoadResult(table="t")
+    result.records.append({"id": "A1", "weight": weight})
+    result.line_nos.append(2)
+    return result
+
+
+def _range_rule(**params):
+    base = {"field": "weight", "min": 0.0, "max": 1.0}
+    base.update(params)
+    return Rule(id="R04", kind="range", table="t", level="error",
+                params=base, message="x")
+
+
+def test_range_ok():
+    """区间中间的值：不报。"""
+    findings = validate_table(_range_spec(), _range_result("0.5"), [_range_rule()])
+    assert findings == []
+
+
+def test_range_boundaries_are_valid():
+    """闭区间：0.0 和 1.0 都算合法。"""
+    for raw in ("0.0", "1.0"):
+        findings = validate_table(_range_spec(), _range_result(raw), [_range_rule()])
+        assert findings == [], f"{raw} 不该报错"
+
+
+def test_range_over_max():
+    """1.5 越界：一条 error，value 保留原始字符串，expected 给区间。"""
+    findings = validate_table(_range_spec(), _range_result("1.5"), [_range_rule()])
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.id == "R04"
+    assert f.field == "weight"
+    assert f.value == "1.5"          # 是字符串，不是 float
+    assert f.expected == "[0.0, 1.0]"
+    assert f.row == 2
+    assert f.record_key == "A1"
+
+
+def test_range_skips_empty_value():
+    """空值不归 range 管（那是 R01 的活）。"""
+    findings = validate_table(_range_spec(), _range_result(""), [_range_rule()])
+    assert findings == []
+
+
+def test_range_skips_bad_number():
+    """转不成数字不归 range 管（那是 R02 的活）。"""
+    findings = validate_table(_range_spec(), _range_result("abc"), [_range_rule()])
+    assert findings == []
+
+
+def test_range_rejects_bool_min():
+    """min: true 是配置错，必须响亮地失败（bool 不能当数字用）。"""
+    with pytest.raises(SchemaError):
+        validate_table(_range_spec(), _range_result("0.5"), [_range_rule(min=True)])
+
+
+def test_range_rejects_non_numeric_field():
+    """规则配到字符串列 = 配置错，要报出来。"""
+    with pytest.raises(SchemaError):
+        validate_table(_range_spec(), _range_result("0.5"), [_range_rule(field="id")])
+
+
+def test_range_without_field_checks_declared_columns():
+    """规则既不写 field 也不写 fields → 回退到 schema 里的全部列。"""
+    spec = {"primary_key": "weight", "columns": {"weight": {"type": "float"}}}
+    result = LoadResult(table="t")
+    result.records.append({"weight": "0.5"})
+    result.line_nos.append(2)
+    rule = Rule(id="R04", kind="range", table="t", level="error",
+                params={"min": 0.0, "max": 1.0}, message="x")
+
+    assert validate_table(spec, result, [rule]) == []
+
+
+def test_range_field_not_in_schema_raises():
+    """规则里写的字段 schema 里没有 → 配置漂移，立刻报。"""
+    rule = Rule(id="R04", kind="range", table="t", level="error",
+                params={"field": "nope", "min": 0.0, "max": 1.0}, message="x")
+
+    with pytest.raises(SchemaError):
+        validate_table(_range_spec(), _range_result("0.5"), [rule])
