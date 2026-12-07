@@ -29,3 +29,28 @@ rules:
     fields: [activity_id]
     level: error
     message: "{record}：activity_id={value} 重复（首次出现在 {first_record}）"
+
+  - id: R05-activity-name
+    kind: length
+    table: activities
+    field: name
+    min: 1
+    max: 40
+    level: error
+    message: "{record}：name 长度越界"
+
+  - id: R06-activity-status
+    kind: enum
+    table: activities
+    field: status
+    values: [draft, review, live, offline]
+    level: error
+    message: "{record}：status={value} 不在允许值内"
+
+  - id: R06-activity-type
+    kind: enum
+    table: activities
+    field: type
+    values: [daily_week, event, festival, season]
+    level: error
+    message: "{record}：type={value} 不在允许值内"

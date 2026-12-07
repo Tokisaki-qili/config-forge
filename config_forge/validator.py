@@ -157,9 +157,75 @@ def check_unique(record, line_no, rule, spec, state) -> list[Finding]:
     state[parts] = line_no
     return []
 
-HANDLERS: dict[str, Callable[[dict, int, Rule, dict, dict], list[Finding]]] = {
+def check_length(record, line_no, rule, spec, _state) -> list[Finding]:
+    columns = spec["columns"]
+    single = rule.params.get("field")
+    fields = [single] if single is not None else rule.params["fields"]
+
+    min_len = int(_num(rule, "min"))
+    max_len = int(_num(rule, "max"))
+
+    findings = []
+    key = make_record_key(spec, record)
+
+    for field in fields:
+        if field not in columns:
+            raise SchemaError(f"规则 {rule.id} 里的字段 {field!r} 不在 {rule.table} 的 schema 里")
+
+        raw = record.get(field, "")
+        if raw.strip() == "":
+            continue
+
+        n = len(raw)
+        if min_len <= n <= max_len:
+            continue
+
+        findings.append(Finding(
+            id=rule.id, kind=rule.kind, table=rule.table,
+            row=line_no, record_key=key, field=field, value=raw,
+            expected=f"长度在 [{min_len}, {max_len}]",
+            level=rule.level,
+        ))
+
+    return findings
+
+def check_enum(record, line_no, rule, spec, _state) -> list[Finding]:
+    columns = spec["columns"]
+    single = rule.params.get("field")
+    fields = [single] if single is not None else rule.params["fields"]
+
+    allowed = rule.params.get("values")
+    if not isinstance(allowed, list) or not allowed:
+        raise SchemaError(f"规则 {rule.id} 的 values 必须是非空列表")
+
+    findings = []
+    key = make_record_key(spec, record)
+
+    for field in fields:
+        if field not in columns:
+            raise SchemaError(f"规则 {rule.id} 里的字段 {field!r} 不在 {rule.table} 的 schema 里")
+
+        raw = record.get(field, "")
+        if raw.strip() == "":
+            continue
+
+        if raw.strip() in allowed:
+            continue
+
+        findings.append(Finding(
+            id=rule.id, kind=rule.kind, table=rule.table,
+            row=line_no, record_key=key, field=field, value=raw,
+            expected=f"取值为 {'/'.join(allowed)} 之一",
+            level=rule.level,
+        ))
+
+    return findings
+
+HANDLERS: dict[str, Handler] = {
     "required": check_required,
     "type": check_type,
     "range": check_range,
-    "unique": check_unique
+    "length": check_length,
+    "unique": check_unique,
+    "enum": check_enum,
 }

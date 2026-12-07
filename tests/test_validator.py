@@ -331,3 +331,121 @@ def test_unique_composite_key():
     assert findings[0].row == 4
     assert findings[0].field == "group_id+item_id"
     assert findings[0].value == "RG-01+IT-001"
+
+
+# ---------- R05 length / R06 enum ----------
+
+def _len_rule(min_len=1, max_len=40, field="name"):
+    return Rule(
+        id="R05-activity-name", kind="length", table="activities", level="error",
+        params={"field": field, "min": min_len, "max": max_len},
+        message="{record}：name 长度越界",
+    )
+
+
+def _enum_rule(values=None, field="status"):
+    return Rule(
+        id="R06-activity-status", kind="enum", table="activities", level="error",
+        params={"field": field, "values": ["draft", "live"] if values is None else values},
+        message="{record}：status 不在允许值内",
+    )
+
+
+def _one_col_spec(field):
+    return {
+        "primary_key": "activity_id",
+        "columns": {"activity_id": {"type": "string"}, field: {"type": "string"}},
+    }
+
+
+def _one_col_result(field, rows):
+    result = LoadResult(table="activities")
+    for value, line_no in rows:
+        result.records.append({"activity_id": "A1", field: value})
+        result.line_nos.append(line_no)
+    return result
+
+
+def _run_one(rule, field, rows):
+    return validate_table(_one_col_spec(field), _one_col_result(field, rows), [rule])
+
+
+def test_length_accepts_value_inside_range():
+    """长度在 [1, 40] 内 → 不报。"""
+    assert _run_one(_len_rule(), "name", [("普通活动", 2)]) == []
+
+
+def test_length_boundaries_are_inclusive():
+    """闭区间：长度正好 1 和正好 40 都合法（验金石），41 才报。"""
+    rule = _len_rule()
+    assert _run_one(rule, "name", [("a", 2)]) == []
+    assert _run_one(rule, "name", [("啊" * 40, 3)]) == []
+    assert len(_run_one(rule, "name", [("啊" * 41, 4)])) == 1
+
+
+def test_length_reports_overflow():
+    """超长 → 1 条，value 保留原始字符串，expected 写明区间。"""
+    findings = _run_one(_len_rule(), "name", [("啊" * 41, 5)])
+
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.field == "name"
+    assert f.value == "啊" * 41
+    assert "[1, 40]" in f.expected
+    assert f.row == 5
+
+
+def test_length_skips_empty_values():
+    """空值和纯空格不归 length 管（那是 R01 的活），否则同一个格子报两遍。"""
+    assert _run_one(_len_rule(), "name", [("", 2), ("   ", 3)]) == []
+
+
+def test_enum_accepts_allowed_value():
+    """在允许列表里 → 不报。"""
+    assert _run_one(_enum_rule(), "status", [("draft", 2)]) == []
+
+
+def test_enum_reports_unknown_value():
+    """不在列表里 → 1 条，expected 里要能看见合法值。"""
+    findings = _run_one(_enum_rule(), "status", [("paused", 3)])
+
+    assert len(findings) == 1
+    assert findings[0].field == "status"
+    assert findings[0].value == "paused"
+    assert "draft" in findings[0].expected
+
+
+def test_enum_trims_before_comparing():
+    """`draft ` 带尾空格要算合法，否则策划从 Excel 拷出来的值全被误报。"""
+    assert _run_one(_enum_rule(), "status", [("draft ", 2)]) == []
+    assert _run_one(_enum_rule(), "status", [("  live", 3)]) == []
+
+
+def test_enum_requires_non_empty_list():
+    """values 写成字符串而不是列表 → SchemaError，错误里要点出规则 id。"""
+    with pytest.raises(SchemaError) as exc:
+        _run_one(_enum_rule(values="draft"), "status", [("draft", 2)])
+
+    assert "R06-activity-status" in str(exc.value)
+    assert "values" in str(exc.value)
+
+
+def test_enum_skips_empty_values():
+    """空值不归 enum 管（那是 R01 的活），否则空 status 会被误报成非法枚举。"""
+    assert _run_one(_enum_rule(), "status", [("", 2)]) == []
+
+
+def test_length_unknown_field_raises():
+    """规则里写了 schema 中不存在的字段 → SchemaError，别静默跳过。"""
+    with pytest.raises(SchemaError) as exc:
+        _run_one(_len_rule(field="nope"), "name", [("普通活动", 2)])
+
+    assert "nope" in str(exc.value)
+
+
+def test_enum_unknown_field_raises():
+    """同上，enum 分支也要拦（两条 raise 是各自独立的）。"""
+    with pytest.raises(SchemaError) as exc:
+        _run_one(_enum_rule(field="nope"), "status", [("draft", 2)])
+
+    assert "nope" in str(exc.value)
