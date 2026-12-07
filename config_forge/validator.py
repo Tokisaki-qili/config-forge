@@ -1,4 +1,5 @@
 from collections.abc import Callable
+import re
 from config_forge.loader import LoadResult, SchemaError
 from config_forge.rules import Rule, Finding
 from config_forge.model import to_datetime, to_float, to_int
@@ -221,11 +222,84 @@ def check_enum(record, line_no, rule, spec, _state) -> list[Finding]:
 
     return findings
 
+def check_regex(record, line_no, rule, spec, _state) -> list[Finding]:
+    columns = spec["columns"]
+    single = rule.params.get("field")
+    fields = [single] if single is not None else rule.params["fields"]
+
+    pattern = rule.params.get("pattern")
+    if not isinstance(pattern, str) or not pattern:
+        raise SchemaError(f"规则 {rule.id} 的 pattern 必须是非空字符串")
+    try:
+        compiled = re.compile(pattern)
+    except re.error as exc:
+        raise SchemaError(f"规则 {rule.id} 的 pattern 不合法：{pattern}（{exc}）") from exc
+
+    findings = []
+    key = make_record_key(spec, record)
+
+    for field in fields:
+        if field not in columns:
+            raise SchemaError(f"规则 {rule.id} 里的字段 {field!r} 不在 {rule.table} 的 schema 里")
+
+        raw = record.get(field, "")
+        if raw.strip() == "":
+            continue
+
+        if compiled.fullmatch(raw.strip()):
+            continue
+
+        findings.append(Finding(
+            id=rule.id, kind=rule.kind, table=rule.table,
+            row=line_no, record_key=key, field=field, value=raw,
+            expected=f"匹配格式 {pattern}",
+            level=rule.level,
+        ))
+
+    return findings
+
+def check_datetime_order(record, line_no, rule, spec, _state) -> list[Finding]:
+    columns = spec["columns"]
+
+    start_field = rule.params.get("start")
+    end_field = rule.params.get("end")
+    if not start_field or not end_field:
+        raise SchemaError(f"规则 {rule.id} 必须同时给 start 和 end 两个字段名")
+
+    for f in (start_field, end_field):
+        if f not in columns:
+            raise SchemaError(f"规则 {rule.id} 里的字段 {f!r} 不在 {rule.table} 的 schema 里")
+
+    start_raw = record.get(start_field, "")
+    end_raw = record.get(end_field, "")
+    if start_raw.strip() == "" or end_raw.strip() == "":
+        return []
+
+    start, start_err = to_datetime(start_raw)
+    end, end_err = to_datetime(end_raw)
+    if start_err is not None or end_err is not None:
+        return []
+    assert start is not None and end is not None
+
+    if end > start:
+        return []
+
+    return [Finding(
+        id=rule.id, kind=rule.kind, table=rule.table,
+        row=line_no, record_key=make_record_key(spec, record),
+        field=end_field, value=end_raw,
+        expected=f"晚于 {start_field}（{start_raw}）",
+        level=rule.level,
+    )]
+
 HANDLERS: dict[str, Handler] = {
     "required": check_required,
     "type": check_type,
     "range": check_range,
     "length": check_length,
     "unique": check_unique,
+    "table_unique": check_unique,
     "enum": check_enum,
+    "regex": check_regex,
+    "datetime_order": check_datetime_order,
 }

@@ -54,3 +54,27 @@ rules:
     values: [daily_week, event, festival, season]
     level: error
     message: "{record}：type={value} 不在允许值内"
+
+  - id: R03-activity-id
+    kind: regex
+    table: activities
+    field: activity_id
+    pattern: '^ACT-\d{4}$'
+    level: error
+    message: "{record}：activity_id={value} 不符合格式 ACT-0001"
+
+  - id: R03-item-id
+    kind: regex
+    table: items
+    field: item_id
+    pattern: '^IT-\d{3}$'
+    level: error
+    message: "{record}：item_id={value} 不符合格式 IT-001"
+
+  - id: R09-activity-time
+    kind: datetime_order
+    table: activities
+    start: start_time
+    end: end_time
+    level: error
+    message: "{record}：{end} 早于 start_time"

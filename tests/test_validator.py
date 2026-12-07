@@ -4,7 +4,8 @@ import pytest
 
 from config_forge.loader import SchemaError, load_schema, load_table, LoadResult
 from config_forge.rules import Rule, load_rules
-from config_forge.validator import validate_table
+from config_forge.validator import (HANDLERS, check_datetime_order, check_unique,
+                                    validate_table)
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -449,3 +450,166 @@ def test_enum_unknown_field_raises():
         _run_one(_enum_rule(field="nope"), "status", [("draft", 2)])
 
     assert "nope" in str(exc.value)
+
+def test_table_unique_is_registered():
+    """R08 复用 check_unique 的实现，注册错了就会 KeyError/静默跳过。"""
+    assert HANDLERS["table_unique"] is check_unique
+
+
+# ---------- R03 regex / R09 datetime_order ----------
+
+def _regex_rule(pattern=r"^ACT-\d{4}$", field="activity_id"):
+    return Rule(
+        id="R03-activity-id", kind="regex", table="activities", level="error",
+        params={"field": field, "pattern": pattern},
+        message="{record}：activity_id 不符合格式",
+    )
+
+
+def _dt_rule(start="start_time", end="end_time", params=None):
+    return Rule(
+        id="R09-activity-time", kind="datetime_order", table="activities", level="error",
+        params=params if params is not None else {"start": start, "end": end},
+        message="{record}：时间顺序错误",
+    )
+
+
+def _id_spec():
+    return {
+        "primary_key": "activity_id",
+        "columns": {
+            "activity_id": {"type": "string"},
+            "start_time": {"type": "datetime"},
+            "end_time": {"type": "datetime"},
+        },
+    }
+
+
+def _id_result(rows):
+    """rows: [(字段字典, 行号), ...]"""
+    result = LoadResult(table="activities")
+    for record, line_no in rows:
+        full = {"activity_id": "ACT-0001"}
+        full.update(record)
+        result.records.append(full)
+        result.line_nos.append(line_no)
+    return result
+
+
+def test_regex_accepts_matching_value():
+    """ACT-0001 完全匹配 → 不报。"""
+    rows = [({"activity_id": "ACT-0001"}, 2)]
+    assert validate_table(_id_spec(), _id_result(rows), [_regex_rule()]) == []
+
+
+def test_regex_rejects_short_value():
+    """ACT5 不匹配 → 1 条，expected 里能看到格式要求。"""
+    rows = [({"activity_id": "ACT5"}, 3)]
+    findings = validate_table(_id_spec(), _id_result(rows), [_regex_rule()])
+
+    assert len(findings) == 1
+    assert findings[0].field == "activity_id"
+    assert findings[0].value == "ACT5"
+    assert "ACT-" in findings[0].expected
+
+
+def test_regex_is_full_match_not_prefix_match():
+    """验金石：ACT-12345（5 位数字）必须报错。
+    如果用 re.match 只要求"开头匹配"，这里会漏。"""
+    rows = [({"activity_id": "ACT-12345"}, 4)]
+    findings = validate_table(_id_spec(), _id_result(rows), [_regex_rule()])
+
+    assert len(findings) == 1
+
+
+def test_regex_skips_empty_values():
+    """空值和纯空格不归 regex 管（那是 R01 的活）。"""
+    rows = [({"activity_id": ""}, 2), ({"activity_id": "   "}, 3)]
+    assert validate_table(_id_spec(), _id_result(rows), [_regex_rule()]) == []
+
+
+def test_regex_invalid_pattern_raises():
+    """pattern 写成非法正则 → SchemaError，别让 re.error 冒到策划面前。"""
+    rows = [({"activity_id": "ACT-0001"}, 2)]
+    with pytest.raises(SchemaError) as exc:
+        validate_table(_id_spec(), _id_result(rows), [_regex_rule(pattern="[unclosed")])
+
+    assert "R03-activity-id" in str(exc.value)
+
+
+def test_datetime_order_accepts_correct_order():
+    rows = [({"start_time": "2026-10-01T09:00:00", "end_time": "2026-10-01T10:00:00"}, 2)]
+    assert validate_table(_id_spec(), _id_result(rows), [_dt_rule()]) == []
+
+
+def test_datetime_order_rejects_equal_times():
+    """相等也算错：rules.md 写的是 end <= start 就报。"""
+    rows = [({"start_time": "2026-10-01T10:00:00", "end_time": "2026-10-01T10:00:00"}, 3)]
+    findings = validate_table(_id_spec(), _id_result(rows), [_dt_rule()])
+
+    assert len(findings) == 1
+
+
+def test_datetime_order_rejects_reversed_times():
+    """end 早于 start → 1 条，field 指向 end_time。"""
+    rows = [({"start_time": "2026-10-04T10:00:00", "end_time": "2026-10-04T00:00:00"}, 4)]
+    findings = validate_table(_id_spec(), _id_result(rows), [_dt_rule()])
+
+    assert len(findings) == 1
+    assert findings[0].field == "end_time"
+    assert findings[0].value == "2026-10-04T00:00:00"
+
+
+def test_datetime_order_skips_unparsable_time():
+    """时间格式错 → 闭嘴（那是 R02 的活，否则同一个格子报两遍）。"""
+    rows = [({"start_time": "2026/10/01 10:00:00", "end_time": "2026-10-01T10:00:00"}, 5)]
+    assert validate_table(_id_spec(), _id_result(rows), [_dt_rule()]) == []
+
+
+def test_datetime_order_requires_both_params():
+    """只给 start 不给 end → SchemaError，报错里点出规则 id。"""
+    rows = [({"start_time": "2026-10-01T09:00:00", "end_time": "2026-10-01T10:00:00"}, 2)]
+    with pytest.raises(SchemaError) as exc:
+        validate_table(_id_spec(), _id_result(rows), [_dt_rule(params={"start": "start_time"})])
+
+    assert "R09-activity-time" in str(exc.value)
+
+
+def test_datetime_order_is_registered():
+    """R09 注册遗漏 → CLI 只会打一行 [skip]，测试没人管。"""
+    assert HANDLERS["datetime_order"] is check_datetime_order
+
+
+def test_regex_requires_pattern_param():
+    """规则里没写 pattern（或写成空串）→ SchemaError，错误里带规则 id。"""
+    rows = [({"activity_id": "ACT-0001"}, 2)]
+    rule = _regex_rule()
+    rule.params.pop("pattern")
+
+    with pytest.raises(SchemaError) as exc:
+        validate_table(_id_spec(), _id_result(rows), [rule])
+
+    assert "R03-activity-id" in str(exc.value)
+    assert "pattern" in str(exc.value)
+
+
+def test_regex_unknown_field_raises():
+    rows = [({"activity_id": "ACT-0001"}, 2)]
+    with pytest.raises(SchemaError) as exc:
+        validate_table(_id_spec(), _id_result(rows), [_regex_rule(field="nope")])
+
+    assert "nope" in str(exc.value)
+
+
+def test_datetime_order_unknown_field_raises():
+    rows = [({"start_time": "2026-10-01T09:00:00", "end_time": "2026-10-01T10:00:00"}, 2)]
+    with pytest.raises(SchemaError) as exc:
+        validate_table(_id_spec(), _id_result(rows), [_dt_rule(start="nope")])
+
+    assert "nope" in str(exc.value)
+
+
+def test_datetime_order_skips_empty_fields():
+    """一端为空 → 不归 R09 管（空值归 R01），别拿空串去 strptime。"""
+    rows = [({"start_time": "", "end_time": "2026-10-01T10:00:00"}, 2)]
+    assert validate_table(_id_spec(), _id_result(rows), [_dt_rule()]) == []
