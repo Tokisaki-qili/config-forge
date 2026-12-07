@@ -198,7 +198,7 @@ def test_range_over_max():
     f = findings[0]
     assert f.id == "R04"
     assert f.field == "weight"
-    assert f.value == "1.5"          # 是字符串，不是 float
+    assert f.value == "1.5"
     assert f.expected == "[0.0, 1.0]"
     assert f.row == 2
     assert f.record_key == "A1"
@@ -247,3 +247,87 @@ def test_range_field_not_in_schema_raises():
 
     with pytest.raises(SchemaError):
         validate_table(_range_spec(), _range_result("0.5"), [rule])
+
+def _unique_result(rows):
+    """rows 是 [(id值, 行号), ...]"""
+    result = LoadResult(table="t")
+    for value, line in rows:
+        result.records.append({"id": value})
+        result.line_nos.append(line)
+    return result
+
+
+def _uniq_result(rows):
+    """rows: [(记录字典, 行号), ...]"""
+    result = LoadResult(table="t")
+    for record, line in rows:
+        result.records.append(record)
+        result.line_nos.append(line)
+    return result
+
+
+def _uniq_rule(**params):
+    base = {"fields": ["id"]}
+    base.update(params)
+    return Rule(id="R07", kind="unique", table="t", level="error",
+                params=base, message="x")
+
+
+def test_unique_all_distinct():
+    """全都不重复：一条都不报。"""
+    spec = {"primary_key": "id", "columns": {"id": {"type": "string"}}}
+    result = _uniq_result([({"id": "A1"}, 2), ({"id": "A2"}, 3)])
+
+    assert validate_table(spec, result, [_uniq_rule()]) == []
+
+
+def test_unique_duplicate_reports_second():
+    """重复时只报"不是第一次"的那一行，并说出首次出现的位置。"""
+    spec = {"primary_key": "id", "columns": {"id": {"type": "string"}}}
+    result = _uniq_result([({"id": "A1"}, 2), ({"id": "A2"}, 3), ({"id": "A1"}, 4)])
+
+    findings = validate_table(spec, result, [_uniq_rule()])
+
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.row == 4
+    assert f.value == "A1"
+    assert "第 2 行" in f.expected
+
+
+def test_unique_reports_every_extra_occurrence():
+    """同一个值出现 3 次 → 报 2 条（第 3 行、第 4 行各一条），首次那条不报。"""
+    spec = {"primary_key": "id", "columns": {"id": {"type": "string"}}}
+    result = _uniq_result([({"id": "A1"}, 2), ({"id": "A1"}, 3), ({"id": "A1"}, 4)])
+
+    findings = validate_table(spec, result, [_uniq_rule()])
+
+    assert [f.row for f in findings] == [3, 4]
+
+
+def test_unique_skips_empty_values():
+    """空值不归 unique 管（那是 R01 的活），否则多个空值会互相判重。"""
+    spec = {"primary_key": "id", "columns": {"id": {"type": "string"}}}
+    result = _uniq_result([({"id": ""}, 2), ({"id": ""}, 3)])
+
+    assert validate_table(spec, result, [_uniq_rule()]) == []
+
+
+def test_unique_composite_key():
+    """复合键：RG-01+IT-001 重复要报，RG-01+IT-002 是另一个东西不能误判。"""
+    spec = {"primary_key": ["group_id", "item_id"],
+            "columns": {"group_id": {"type": "string"},
+                        "item_id": {"type": "string"}}}
+    rows = [
+        ({"group_id": "RG-01", "item_id": "IT-001"}, 2),
+        ({"group_id": "RG-01", "item_id": "IT-002"}, 3),
+        ({"group_id": "RG-01", "item_id": "IT-001"}, 4),
+    ]
+    rule = _uniq_rule(fields=["group_id", "item_id"])
+
+    findings = validate_table(spec, _uniq_result(rows), [rule])
+
+    assert len(findings) == 1
+    assert findings[0].row == 4
+    assert findings[0].field == "group_id+item_id"
+    assert findings[0].value == "RG-01+IT-001"

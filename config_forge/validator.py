@@ -3,13 +3,18 @@ from config_forge.loader import LoadResult, SchemaError
 from config_forge.rules import Rule, Finding
 from config_forge.model import to_datetime, to_float, to_int
 
+
+HandlerState = dict
+Handler = Callable[[dict, int, Rule, dict, HandlerState], list[Finding]]
+
+
 def make_record_key(spec: dict, record: dict) -> str:
     pk = spec["primary_key"]
     if isinstance(pk, list):
         return "+".join(str(record.get(k, "")) for k in pk)
     return str(record.get(pk, ""))
 
-def check_required(record: dict, line_no: int, rule: Rule, spec: dict) -> list[Finding]:
+def check_required(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict) -> list[Finding]:
     findings: list[Finding] = []
     key = make_record_key(spec, record)
     for field in rule.params.get("fields", []):
@@ -39,10 +44,11 @@ def validate_table(spec: dict, result: LoadResult, rules: list[Rule]) -> list[Fi
         if rule.kind not in HANDLERS:
             raise SchemaError(f"规则 {rule.id} 的 kind={rule.kind!r} 没有实现")
 
+    state: dict[str, dict] = {}
     findings: list[Finding] = []
     for record, line_no in zip(result.records, result.line_nos):
         for rule in rules:
-            findings.extend(HANDLERS[rule.kind](record, line_no, rule, spec))
+            findings.extend(HANDLERS[rule.kind](record, line_no, rule, spec, state.setdefault(rule.id, {})))
 
     return findings
 
@@ -54,7 +60,7 @@ CONVERTERS = {
 }
 
 
-def check_type(record: dict, line_no: int, rule: Rule, spec: dict) -> list[Finding]:
+def check_type(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict) -> list[Finding]:
     columns = spec["columns"]
     fields = rule.params.get("fields") or list(columns.keys())
     findings: list[Finding] = []
@@ -93,7 +99,7 @@ def _num(rule, key) -> float:
         raise SchemaError(f"规则{rule.id}的{key}参数必须是数字，而不是{value!r}")
     return float(value)
 
-def check_range(record: dict, line_no: int, rule: Rule, spec: dict) -> list[Finding]:
+def check_range(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict) -> list[Finding]:
     columns = spec["columns"]
     single = rule.params.get("field")
     if single is not None:
@@ -122,7 +128,7 @@ def check_range(record: dict, line_no: int, rule: Rule, spec: dict) -> list[Find
         convert = CONVERTERS[declared]
         value, err = convert(raw)
         if err is not None:
-            continue          # 不是数字：归 R02 报，range 不抢这个活
+            continue
 
         if value < min_value or value > max_value:
             findings.append(Finding(
@@ -133,9 +139,27 @@ def check_range(record: dict, line_no: int, rule: Rule, spec: dict) -> list[Find
 
     return findings
 
-HANDLERS: dict[str, Callable[[dict, int, Rule, dict], list[Finding]]] = {
+def check_unique(record, line_no, rule, spec, state) -> list[Finding]:
+    single = rule.params.get("field")
+    fields = [single] if single is not None else rule.params["fields"]
+    parts = tuple(record.get(f, "") for f in fields)
+    if all(p.strip() == "" for p in parts):
+        return []
+    if parts in state:
+        first_line_no = state[parts]
+        return [Finding(id=rule.id, kind=rule.kind, table=rule.table,
+            row=line_no, record_key=make_record_key(spec, record),
+            field="+".join(fields),
+            value="+".join(parts),
+            expected=f"唯一（首次出现在第 {first_line_no} 行）",
+            level=rule.level,
+        )]
+    state[parts] = line_no
+    return []
+
+HANDLERS: dict[str, Callable[[dict, int, Rule, dict, dict], list[Finding]]] = {
     "required": check_required,
     "type": check_type,
-    "range": check_range
+    "range": check_range,
+    "unique": check_unique
 }
-
