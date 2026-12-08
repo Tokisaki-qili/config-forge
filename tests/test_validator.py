@@ -4,7 +4,8 @@ import pytest
 
 from config_forge.loader import SchemaError, load_schema, load_table, LoadResult
 from config_forge.rules import Rule, load_rules
-from config_forge.validator import (HANDLERS, check_datetime_order, check_unique,
+from config_forge.validator import (HANDLERS, TABLE_HANDLERS, Context, check_datetime_order,
+                                    check_foreign_key, check_overlap, check_unique,
                                     validate_table)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -613,3 +614,238 @@ def test_datetime_order_skips_empty_fields():
     """一端为空 → 不归 R09 管（空值归 R01），别拿空串去 strptime。"""
     rows = [({"start_time": "", "end_time": "2026-10-01T10:00:00"}, 2)]
     assert validate_table(_id_spec(), _id_result(rows), [_dt_rule()]) == []
+
+
+# ---------- R10 foreign_key / R11 overlap ----------
+
+def _fk_contract():
+    return {"tables": {
+        "activities": {
+            "primary_key": "activity_id",
+            "columns": {"activity_id": {"type": "string"},
+                        "reward_group": {"type": "string"}},
+        },
+        "reward_groups": {
+            "primary_key": ["group_id", "item_id"],
+            "columns": {"group_id": {"type": "string"},
+                        "item_id": {"type": "string"},
+                        "count": {"type": "int"}},
+        },
+    }}
+
+
+def _fk_spec():
+    return _fk_contract()["tables"]["activities"]
+
+
+def _fk_rule(**over):
+    params = {"field": "reward_group", "target_table": "reward_groups",
+              "target_field": "group_id"}
+    params.update(over)
+    return Rule(id="R10-activity-reward", kind="foreign_key", table="activities",
+                level="error", params=params,
+                message="{record}：reward_group 不存在")
+
+
+def _rg_result(keys):
+    result = LoadResult(table="reward_groups")
+    for i, key in enumerate(keys, start=2):
+        result.records.append({"group_id": key, "item_id": "IT-001", "count": "1"})
+        result.line_nos.append(i)
+    return result
+
+
+def _act_result(pairs):
+    """pairs: [(reward_group, line_no), ...]"""
+    result = LoadResult(table="activities")
+    for i, (rg, line_no) in enumerate(pairs, start=1):
+        result.records.append({"activity_id": f"ACT-{i:04d}", "reward_group": rg})
+        result.line_nos.append(line_no)
+    return result
+
+
+def _run_fk(rule, rows, target_keys=("RG-01", "RG-02")):
+    ctx = Context(contract=_fk_contract(),
+                  tables={"reward_groups": _rg_result(target_keys)})
+    return validate_table(_fk_spec(), _act_result(rows), [rule], ctx)
+
+
+def test_foreign_key_passes_when_key_exists():
+    findings = _run_fk(_fk_rule(), [("RG-01", 2), ("RG-02", 3)])
+
+    assert findings == []
+
+
+def test_foreign_key_reports_missing_key():
+    findings = _run_fk(_fk_rule(), [("RG-09", 4)])
+
+    assert len(findings) == 1
+    assert findings[0].field == "reward_group"
+    assert findings[0].value == "RG-09"
+    assert "reward_groups" in findings[0].expected
+    assert findings[0].row == 4
+
+
+def test_foreign_key_skips_empty_value():
+    """空值归 R01，外键不开口。"""
+    findings = _run_fk(_fk_rule(), [("", 2), ("   ", 3)])
+
+    assert findings == []
+
+
+def test_foreign_key_set_is_reused_across_rows():
+    """一好一坏两行：好行不算，坏行算一条（键集合只建一次也没算错）。"""
+    findings = _run_fk(_fk_rule(), [("RG-01", 2), ("RG-99", 3)])
+
+    assert len(findings) == 1
+    assert findings[0].value == "RG-99"
+
+
+def test_foreign_key_requires_all_params():
+    rule = _fk_rule()
+    rule.params.pop("target_field")
+
+    with pytest.raises(SchemaError) as exc:
+        _run_fk(rule, [("RG-01", 2)])
+
+    assert "target_field" in str(exc.value)
+
+
+def test_foreign_key_target_table_not_loaded_raises():
+    rule = _fk_rule(target_table="nope")
+    ctx = Context(contract=_fk_contract(), tables={})
+
+    with pytest.raises(SchemaError) as exc:
+        validate_table(_fk_spec(), _act_result([("RG-01", 2)]), [rule], ctx)
+
+    assert "nope" in str(exc.value)
+
+
+def test_foreign_key_target_field_not_in_schema_raises():
+    rule = _fk_rule(target_field="nope")
+
+    with pytest.raises(SchemaError) as exc:
+        _run_fk(rule, [("RG-01", 2)])
+
+    assert "nope" in str(exc.value)
+
+
+def _ov_spec():
+    return {
+        "primary_key": "activity_id",
+        "columns": {
+            "activity_id": {"type": "string"},
+            "type": {"type": "string"},
+            "status": {"type": "string"},
+            "start_time": {"type": "datetime"},
+            "end_time": {"type": "datetime"},
+        },
+    }
+
+
+def _ov_rule(**over):
+    params = {"start": "start_time", "end": "end_time",
+              "group_by": "type", "statuses": ["review", "live"]}
+    params.update(over)
+    return Rule(id="R11-activity-overlap", kind="overlap", table="activities",
+                level="error", params=params, message="{record}：时间重叠")
+
+
+def _ov_result(rows):
+    """rows: [(id, type, status, start, end), ...]"""
+    result = LoadResult(table="activities")
+    for i, (aid, typ, status, start, end) in enumerate(rows, start=2):
+        result.records.append({"activity_id": aid, "type": typ, "status": status,
+                               "start_time": start, "end_time": end})
+        result.line_nos.append(i)
+    return result
+
+
+def _run_ov(rule, rows):
+    return validate_table(_ov_spec(), _ov_result(rows), [rule])
+
+
+def test_overlap_passes_when_disjoint():
+    rows = [("ACT-0001", "festival", "live", "2026-10-01T00:00:00", "2026-10-02T00:00:00"),
+            ("ACT-0002", "festival", "live", "2026-10-03T00:00:00", "2026-10-04T00:00:00")]
+
+    assert _run_ov(_ov_rule(), rows) == []
+
+
+def test_overlap_prev_trap_reports_each_against_the_longest():
+    """A[01-07] 里套着 B[02-03] 和 C[04-05]：必须报 2 条，且都对着 ACT-0001。
+    prev 若在前一步被换成 B，C 就会漏报。"""
+    rows = [("ACT-0001", "festival", "live", "2026-10-01T00:00:00", "2026-10-07T00:00:00"),
+            ("ACT-0002", "festival", "live", "2026-10-02T00:00:00", "2026-10-03T00:00:00"),
+            ("ACT-0003", "festival", "live", "2026-10-04T00:00:00", "2026-10-05T00:00:00")]
+
+    findings = _run_ov(_ov_rule(), rows)
+
+    assert len(findings) == 2
+    assert all("ACT-0001" in f.expected for f in findings)
+
+
+def test_overlap_ignores_non_review_live_rows():
+    """draft/offline 不参与：草稿本来就会改时间。"""
+    rows = [("ACT-0001", "festival", "live", "2026-10-01T00:00:00", "2026-10-07T00:00:00"),
+            ("ACT-0002", "festival", "draft", "2026-10-02T00:00:00", "2026-10-03T00:00:00")]
+
+    assert _run_ov(_ov_rule(), rows) == []
+
+
+def test_overlap_ignores_unparsable_time():
+    """时间格式坏 → 归 R02，这里不开口。"""
+    rows = [("ACT-0001", "festival", "live", "2026-10-01T00:00:00", "2026-10-07T00:00:00"),
+            ("ACT-0002", "festival", "live", "2026/10/02 00:00:00", "2026-10-03T00:00:00")]
+
+    assert _run_ov(_ov_rule(), rows) == []
+
+
+def test_overlap_different_group_does_not_clash():
+    """同为 live 但 type 不同 → 不算重叠。"""
+    rows = [("ACT-0001", "festival", "live", "2026-10-01T00:00:00", "2026-10-07T00:00:00"),
+            ("ACT-0002", "daily_week", "live", "2026-10-02T00:00:00", "2026-10-03T00:00:00")]
+
+    assert _run_ov(_ov_rule(), rows) == []
+
+
+def test_overlap_unknown_field_raises():
+    rule = _ov_rule(start="nope")
+
+    with pytest.raises(SchemaError) as exc:
+        _run_ov(rule, [])
+
+    assert "nope" in str(exc.value)
+
+
+def test_new_handlers_are_registered():
+    """R10 进 HANDLERS、R11 进 TABLE_HANDLERS，注册错表会按错签名调用。"""
+    assert HANDLERS["foreign_key"] is check_foreign_key
+    assert TABLE_HANDLERS["overlap"] is check_overlap
+
+
+def test_foreign_key_own_field_not_in_schema_raises():
+    """本表的字段写错（不是目标字段）→ SchemaError，别静默查空。"""
+    rule = _fk_rule(field="nope")
+
+    with pytest.raises(SchemaError) as exc:
+        _run_fk(rule, [("RG-01", 2)])
+
+    assert "nope" in str(exc.value)
+
+
+def test_overlap_unknown_group_field_raises():
+    rule = _ov_rule(group_by="nope")
+
+    with pytest.raises(SchemaError) as exc:
+        _run_ov(rule, [])
+
+    assert "nope" in str(exc.value)
+
+
+def test_overlap_skips_rows_with_empty_time():
+    """一端为空 → 归 R01，别拿空串去 strptime。"""
+    rows = [("ACT-0001", "festival", "live", "2026-10-01T00:00:00", "2026-10-07T00:00:00"),
+            ("ACT-0002", "festival", "live", "", "2026-10-03T00:00:00")]
+
+    assert _run_ov(_ov_rule(), rows) == []

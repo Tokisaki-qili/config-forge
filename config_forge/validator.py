@@ -3,10 +3,23 @@ import re
 from config_forge.loader import LoadResult, SchemaError
 from config_forge.rules import Rule, Finding
 from config_forge.model import to_datetime, to_float, to_int
+from dataclasses import dataclass
+
+
+@dataclass
+class Context:
+    """校验上下文：让规则能看到"别人"。
+
+    contract: load_schema 的结果（含所有表的 spec）
+    tables:   表名 -> 已加载的 LoadResult（R10 外键要查别的表）
+    """
+    contract: dict
+    tables: dict[str, LoadResult]
 
 
 HandlerState = dict
-Handler = Callable[[dict, int, Rule, dict, HandlerState], list[Finding]]
+Handler = Callable[[dict, int, Rule, dict, HandlerState, Context], list[Finding]]
+TableHandler = Callable[[dict, LoadResult, Rule, Context], list[Finding]]
 
 
 def make_record_key(spec: dict, record: dict) -> str:
@@ -15,7 +28,7 @@ def make_record_key(spec: dict, record: dict) -> str:
         return "+".join(str(record.get(k, "")) for k in pk)
     return str(record.get(pk, ""))
 
-def check_required(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict) -> list[Finding]:
+def check_required(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict, _ctx: Context) -> list[Finding]:
     findings: list[Finding] = []
     key = make_record_key(spec, record)
     for field in rule.params.get("fields", []):
@@ -35,21 +48,33 @@ def check_required(record: dict, line_no: int, rule: Rule, spec: dict, _state: d
 
     return findings
 
-def validate_table(spec: dict, result: LoadResult, rules: list[Rule]) -> list[Finding]:
+def validate_table(spec: dict, result: LoadResult, rules: list[Rule],
+                   ctx: Context | None = None) -> list[Finding]:
+    if ctx is None:
+        ctx = Context(contract={}, tables={})
     if len(result.records) != len(result.line_nos):
         raise SchemaError(
             f"{result.table} 内部错误：records={len(result.records)} 条，"
             f"line_nos={len(result.line_nos)} 条"
         )
     for rule in rules:
-        if rule.kind not in HANDLERS:
+        if rule.kind not in HANDLERS and rule.kind not in TABLE_HANDLERS:
             raise SchemaError(f"规则 {rule.id} 的 kind={rule.kind!r} 没有实现")
 
     state: dict[str, dict] = {}
     findings: list[Finding] = []
     for record, line_no in zip(result.records, result.line_nos):
         for rule in rules:
-            findings.extend(HANDLERS[rule.kind](record, line_no, rule, spec, state.setdefault(rule.id, {})))
+            handler = HANDLERS.get(rule.kind)
+            if handler is None:
+                continue
+            findings.extend(handler(record, line_no, rule, spec,
+                                    state.setdefault(rule.id, {}), ctx))
+
+    for rule in rules:
+        table_handler = TABLE_HANDLERS.get(rule.kind)
+        if table_handler is not None:
+            findings.extend(table_handler(spec, result, rule, ctx))
 
     return findings
 
@@ -61,7 +86,7 @@ CONVERTERS = {
 }
 
 
-def check_type(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict) -> list[Finding]:
+def check_type(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict, _ctx: Context) -> list[Finding]:
     columns = spec["columns"]
     fields = rule.params.get("fields") or list(columns.keys())
     findings: list[Finding] = []
@@ -100,7 +125,7 @@ def _num(rule, key) -> float:
         raise SchemaError(f"规则{rule.id}的{key}参数必须是数字，而不是{value!r}")
     return float(value)
 
-def check_range(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict) -> list[Finding]:
+def check_range(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict, _ctx: Context) -> list[Finding]:
     columns = spec["columns"]
     single = rule.params.get("field")
     if single is not None:
@@ -140,7 +165,7 @@ def check_range(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict
 
     return findings
 
-def check_unique(record, line_no, rule, spec, state) -> list[Finding]:
+def check_unique(record, line_no, rule, spec, state, _ctx: Context) -> list[Finding]:
     single = rule.params.get("field")
     fields = [single] if single is not None else rule.params["fields"]
     parts = tuple(record.get(f, "") for f in fields)
@@ -158,7 +183,7 @@ def check_unique(record, line_no, rule, spec, state) -> list[Finding]:
     state[parts] = line_no
     return []
 
-def check_length(record, line_no, rule, spec, _state) -> list[Finding]:
+def check_length(record, line_no, rule, spec, _state, _ctx: Context) -> list[Finding]:
     columns = spec["columns"]
     single = rule.params.get("field")
     fields = [single] if single is not None else rule.params["fields"]
@@ -190,7 +215,7 @@ def check_length(record, line_no, rule, spec, _state) -> list[Finding]:
 
     return findings
 
-def check_enum(record, line_no, rule, spec, _state) -> list[Finding]:
+def check_enum(record, line_no, rule, spec, _state, _ctx: Context) -> list[Finding]:
     columns = spec["columns"]
     single = rule.params.get("field")
     fields = [single] if single is not None else rule.params["fields"]
@@ -222,7 +247,7 @@ def check_enum(record, line_no, rule, spec, _state) -> list[Finding]:
 
     return findings
 
-def check_regex(record, line_no, rule, spec, _state) -> list[Finding]:
+def check_regex(record, line_no, rule, spec, _state, _ctx: Context) -> list[Finding]:
     columns = spec["columns"]
     single = rule.params.get("field")
     fields = [single] if single is not None else rule.params["fields"]
@@ -258,7 +283,7 @@ def check_regex(record, line_no, rule, spec, _state) -> list[Finding]:
 
     return findings
 
-def check_datetime_order(record, line_no, rule, spec, _state) -> list[Finding]:
+def check_datetime_order(record, line_no, rule, spec, _state, _ctx: Context) -> list[Finding]:
     columns = spec["columns"]
 
     start_field = rule.params.get("start")
@@ -292,6 +317,100 @@ def check_datetime_order(record, line_no, rule, spec, _state) -> list[Finding]:
         level=rule.level,
     )]
 
+def check_foreign_key(record, line_no, rule, spec, state, _ctx) -> list[Finding]:
+    field = rule.params.get("field")
+    target_table = rule.params.get("target_table")
+    target_field = rule.params.get("target_field")
+    if not field or not target_table or not target_field:
+        raise SchemaError(
+            f"规则 {rule.id} 需要 field / target_table / target_field 三个参数"
+        )
+
+    if field not in spec["columns"]:
+        raise SchemaError(f"规则 {rule.id} 里的字段 {field!r} 不在 {rule.table} 的 schema 里")
+
+    target = _ctx.tables.get(target_table)
+    if target is None:
+        raise SchemaError(f"规则 {rule.id} 要查的表 {target_table!r} 没有加载")
+
+    target_columns = ((_ctx.contract.get("tables") or {}).get(target_table) or {}).get("columns")
+    if target_columns is not None and target_field not in target_columns:
+        raise SchemaError(
+            f"规则 {rule.id} 的目标字段 {target_field!r} 不在 {target_table} 的 schema 里"
+        )
+
+    keys = state.get("keys")
+    if keys is None:
+        keys = {str(r.get(target_field, "")).strip() for r in target.records}
+        state["keys"] = keys
+
+    raw = record.get(field, "")
+    if raw.strip() == "":
+        return []
+
+    if raw.strip() in keys:
+        return []
+
+    return [Finding(
+        id=rule.id, kind=rule.kind, table=rule.table,
+        row=line_no, record_key=make_record_key(spec, record),
+        field=field, value=raw,
+        expected=f"在 {target_table} 中存在",
+        level=rule.level,
+    )]
+
+
+def check_overlap(spec, result, rule, _ctx) -> list[Finding]:
+    start_field = rule.params.get("start", "start_time")
+    end_field = rule.params.get("end", "end_time")
+    group_by = rule.params.get("group_by", "type")
+    statuses = set(rule.params.get("statuses", ["review", "live"]))
+
+    for name in (start_field, end_field):
+        if name not in spec["columns"]:
+            raise SchemaError(f"规则 {rule.id} 里的字段 {name!r} 不在 {rule.table} 的 schema 里")
+    if group_by not in spec["columns"]:
+        raise SchemaError(f"规则 {rule.id} 里的分组字段 {group_by!r} 不在 {rule.table} 的 schema 里")
+
+    groups: dict[str, list[tuple]] = {}
+    for record, line_no in zip(result.records, result.line_nos):
+        if record.get("status", "") not in statuses:
+            continue
+
+        start_raw = record.get(start_field, "")
+        end_raw = record.get(end_field, "")
+        if start_raw.strip() == "" or end_raw.strip() == "":
+            continue
+
+        start, start_err = to_datetime(start_raw)
+        end, end_err = to_datetime(end_raw)
+        if start_err is not None or end_err is not None:
+            continue
+        assert start is not None and end is not None
+
+        groups.setdefault(record.get(group_by, ""), []).append(
+            (start, end, line_no, start_raw, make_record_key(spec, record))
+        )
+
+    findings: list[Finding] = []
+    for group_key, items in groups.items():
+        items.sort(key=lambda item: item[0])
+        prev = items[0]
+        for cur in items[1:]:
+            if cur[0] < prev[1]:
+                findings.append(Finding(
+                    id=rule.id, kind=rule.kind, table=rule.table,
+                    row=cur[2], record_key=cur[4],
+                    field=start_field, value=cur[3],
+                    expected=f"与 {prev[4]} 时间不重叠（同为 {group_key}）",
+                    level=rule.level,
+                ))
+            if cur[1] > prev[1]:
+                prev = cur
+
+    return findings
+
+
 HANDLERS: dict[str, Handler] = {
     "required": check_required,
     "type": check_type,
@@ -302,4 +421,9 @@ HANDLERS: dict[str, Handler] = {
     "enum": check_enum,
     "regex": check_regex,
     "datetime_order": check_datetime_order,
+    "foreign_key": check_foreign_key,
+}
+
+TABLE_HANDLERS: dict[str, TableHandler] = {
+    "overlap": check_overlap,
 }

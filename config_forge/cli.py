@@ -1,5 +1,5 @@
 from config_forge.rules import load_rules
-from config_forge.validator import validate_table, HANDLERS
+from config_forge.validator import HANDLERS, TABLE_HANDLERS, Context, validate_table
 import argparse
 import sys
 from pathlib import Path
@@ -65,9 +65,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
+    tables: dict = {}
     for name, spec in contract["tables"].items():
         try:
-            result = load_table(name, spec, args.data)
+            tables[name] = load_table(name, spec, args.data)
         except FileNotFoundError as exc:
             print(f"表 {name} 的数据文件找不到：{exc.filename}", file=sys.stderr)
             return 2
@@ -78,12 +79,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"读取表 {name} 的数据文件失败：{exc}", file=sys.stderr)
             return 2
 
+    ctx = Context(contract=contract, tables=tables)
+
+    for name, spec in contract["tables"].items():
+        result  = tables[name]
         mine    = [r for r in all_rules if r.table == name]
-        usable  = [r for r in mine if r.kind in HANDLERS]
-        skipped = [r for r in mine if r.kind not in HANDLERS]
+        usable  = [r for r in mine if r.kind in HANDLERS or r.kind in TABLE_HANDLERS]
+        skipped = [r for r in mine
+                   if r.kind not in HANDLERS and r.kind not in TABLE_HANDLERS]
 
         try:
-            findings = validate_table(spec, result, usable)
+            findings = validate_table(spec, result, usable, ctx)
         except SchemaError as exc:
             print(f"规则校验出错：{exc}", file=sys.stderr)
             return 2

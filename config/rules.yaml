@@ -78,3 +78,31 @@ rules:
     end: end_time
     level: error
     message: "{record}：{end} 早于 start_time"
+
+  - id: R10-activity-reward
+    kind: foreign_key
+    table: activities
+    field: reward_group
+    target_table: reward_groups
+    target_field: group_id
+    level: error
+    message: "{record}：reward_group={value} 在 reward_groups 中不存在"
+
+  - id: R10-reward-item
+    kind: foreign_key
+    table: reward_groups
+    field: item_id
+    target_table: items
+    target_field: item_id
+    level: error
+    message: "{record}：item_id={value} 在 items 中不存在"
+
+  - id: R11-activity-overlap
+    kind: overlap
+    table: activities
+    start: start_time
+    end: end_time
+    group_by: type
+    statuses: [review, live]
+    level: error
+    message: "{record}：与 {other} 时间重叠"
