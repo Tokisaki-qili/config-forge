@@ -8,6 +8,20 @@ REQUIRED_KEYS = ("id", "kind", "table", "level", "message")
 
 @dataclass
 class Finding:
+    """
+    一条校验发现（不是异常，是"报告条目"）。
+
+    九个字段：
+        id / kind / table   来自规则本身
+        row                 数据所在行号（表头是 1）
+        record_key          记录标识，主键值；复合主键拼成 "RG-01+IT-001"
+        field / value       出问题的字段与原始值
+        expected            期望是什么（"非空" / "[0.0, 1.0]" / "在 reward_groups 中存在"）
+        level               "error" 或 "warn"
+
+    注意：loader 的 ParseError 用 "warning"，这里用 "warn"，
+    汇总时两个词都要算成警告。
+    """
     id: str          # 规则编号，如 "R01"
     kind: str        # 规则种类，如 "required"
     table: str       # 表名，如 "activities"
@@ -21,6 +35,13 @@ class Finding:
 
 @dataclass
 class Rule:
+    """
+    一条规则配置（rules.yaml 里的一条）。
+
+    固定五个字段：id / kind / table / level / message。
+    其余所有键都原样装进 params —— 所以 R04 有 min/max、R01 有 fields、
+    R10 有 target_table，都不用改这个类（加规则只改 YAML 的前提）。
+    """
     id: str
     kind: str
     table: str
@@ -29,6 +50,15 @@ class Rule:
     message: str             # 模板，含 {record}{field}{value}
 
 def load_rules(path: str | Path):
+    """
+    读 rules.yaml → list[Rule]。
+
+    用法：
+        rules = load_rules("config/rules.yaml")
+        usable = [r for r in rules if r.table == "activities"]
+
+    缺 id/kind/table/level/message 或缺 rules 列表 → raise SchemaError。
+    """
     path = Path(path)
 
     with open(path, "r", encoding="utf-8") as f:

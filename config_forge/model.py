@@ -38,6 +38,9 @@ def to_datetime(raw: str) -> tuple[datetime | None, str | None]:
 
 @dataclass
 class Item:
+    """
+    道具表的一行（对应 data/items.csv）。字段类型见 docs/schema.md。
+    """
     item_id: str
     name: str
     quality: str
@@ -45,6 +48,13 @@ class Item:
 
     @classmethod
     def from_row(cls, row: dict[str, str]) -> tuple["Item | None", list[str]]:
+        """
+        一行 CSV（dict[str, str]）→ (对象, 错误列表)。
+
+        成功：(Item(...), [])
+        失败：(None, ["stack 不是合法整数：'x'"])
+        禁止返回半成品对象：有一个字段坏就整体返回 None，错误一次报全。
+        """
         errors: list[str] = []
 
         stack, err = to_int(row.get("stack", ""))
@@ -65,12 +75,22 @@ class Item:
 
 @dataclass
 class RewardGroup:
+    """
+    奖励组的一行（对应 data/reward_groups.csv）。
+    """
     group_id: str
     item_id: str
     count: int
 
     @classmethod
     def from_row(cls, row: dict[str, str]) -> tuple["RewardGroup | None", list[str]]:
+        """
+        一行 CSV（dict[str, str]）→ (对象, 错误列表)。
+
+        成功：(Item(...), [])
+        失败：(None, ["stack 不是合法整数：'x'"])
+        禁止返回半成品对象：有一个字段坏就整体返回 None，错误一次报全。
+        """
         errors: list[str] = []
 
         count, err = to_int(row.get("count", ""))
@@ -90,6 +110,9 @@ class RewardGroup:
 
 @dataclass
 class Activity:
+    """
+    活动表的一行（对应 data/activities.csv），时间字段已转成 datetime。
+    """
     activity_id: str
     name: str
     type: str
@@ -103,6 +126,13 @@ class Activity:
 
     @classmethod
     def from_row(cls, row: dict[str, str]) -> tuple["Activity | None", list[str]]:
+        """
+        一行 CSV（dict[str, str]）→ (对象, 错误列表)。
+
+        成功：(Item(...), [])
+        失败：(None, ["stack 不是合法整数：'x'"])
+        禁止返回半成品对象：有一个字段坏就整体返回 None，错误一次报全。
+        """
         errors: list[str] = []
 
         start_time, err = to_datetime(row.get("start_time", ""))

@@ -106,3 +106,62 @@ rules:
     statuses: [review, live]
     level: error
     message: "{record}：与 {other} 时间重叠"
+
+  - id: R04-claims
+    kind: range
+    table: activities
+    field: max_claims
+    min: 1
+    max: 999
+    level: error
+    message: "{record}：max_claims={value} 超出范围"
+
+  - id: R04-level
+    kind: range
+    table: activities
+    field: min_level
+    min: 1
+    max: 100
+    level: error
+    message: "{record}：min_level={value} 超出范围"
+
+  - id: R07-reward
+    kind: unique
+    table: reward_groups
+    fields: [group_id, item_id]
+    level: error
+    message: "{record}：奖励组重复"
+
+  - id: R12-activity-weight
+    kind: soft_threshold
+    table: activities
+    field: weight
+    threshold: 0.95
+    upper: 1.0
+    exclude_types: [festival]
+    level: warn
+    message: "{record}：非节日活动 weight={value}，体验过强，确认是否刻意"
+
+  - id: R04-count
+    kind: range
+    table: reward_groups
+    field: count
+    min: 1
+    max: 99
+    level: error
+    message: "{record}：count={value} 超出范围 [1, 99]"
+
+  - id: R04-stack
+    kind: range
+    table: items
+    field: stack
+    min: 1
+    max: 9999
+    level: error
+    message: "{record}：stack={value} 超出范围 [1, 9999]"
+  - id: R08-item-id
+    kind: table_unique
+    table: items
+    field: item_id
+    level: error
+    message: "{record}：item_id 重复"

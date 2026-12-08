@@ -23,12 +23,23 @@ TableHandler = Callable[[dict, LoadResult, Rule, Context], list[Finding]]
 
 
 def make_record_key(spec: dict, record: dict) -> str:
+    """
+    取一条记录的主键值，用于报错时指明"是哪一行"。
+
+    单列主键："ACT-0003"；复合主键（如 reward_groups）："RG-01+IT-001"。
+    """
     pk = spec["primary_key"]
     if isinstance(pk, list):
         return "+".join(str(record.get(k, "")) for k in pk)
     return str(record.get(pk, ""))
 
 def check_required(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict, _ctx: Context) -> list[Finding]:
+    """
+    R01 空值检查（行级）。
+
+    params: fields = ["name"]（也可以写 field 单个）
+    规则：值缺失或 strip 后为空串 → error。每个字段最多报一条。
+    """
     findings: list[Finding] = []
     key = make_record_key(spec, record)
     for field in rule.params.get("fields", []):
@@ -50,6 +61,17 @@ def check_required(record: dict, line_no: int, rule: Rule, spec: dict, _state: d
 
 def validate_table(spec: dict, result: LoadResult, rules: list[Rule],
                    ctx: Context | None = None) -> list[Finding]:
+    """
+    对一张表跑完所有规则，返回全部 Finding。
+
+    流程：
+        1. 行级规则：每行 × 每条规则，state 按规则 id 隔离（唯一性/外键缓存用）
+        2. 表级规则：整张表跑一次（R11 重叠这类需要看全局的）
+
+    用法：
+        findings = validate_table(spec, result, rules, ctx)
+    未注册的 kind 直接 raise SchemaError（防止规则静默失效）。
+    """
     if ctx is None:
         ctx = Context(contract={}, tables={})
     if len(result.records) != len(result.line_nos):
@@ -87,6 +109,13 @@ CONVERTERS = {
 
 
 def check_type(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict, _ctx: Context) -> list[Finding]:
+    """
+    R02 类型检查（行级）。
+
+    类型从 schema 读（columns[f]["type"]），不从 rules.yaml 读 —— 单一事实源。
+    params: fields（不写就检查全部列）
+    空值归 R01，这里直接跳过；转换失败才报 error。
+    """
     columns = spec["columns"]
     fields = rule.params.get("fields") or list(columns.keys())
     findings: list[Finding] = []
@@ -120,12 +149,24 @@ def check_type(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict,
     return findings
 
 def _num(rule, key) -> float:
+    """
+    从 rule.params 取一个数字参数（min / max / threshold）。
+
+    非数字、或写成 true/false（bool 是 int 的子类，会骗过 isinstance）→ SchemaError。
+    报错带规则 id，方便定位 YAML。
+    """
     value = rule.params.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise SchemaError(f"规则{rule.id}的{key}参数必须是数字，而不是{value!r}")
     return float(value)
 
 def check_range(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict, _ctx: Context) -> list[Finding]:
+    """
+    R04 区间检查（行级，闭区间）。
+
+    params: field 或 fields + min / max（至少给一个）
+    三个提前返回：空值归 R01、不是数字归 R02、只有越界才是自己的活。
+    """
     columns = spec["columns"]
     single = rule.params.get("field")
     if single is not None:
@@ -166,6 +207,13 @@ def check_range(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict
     return findings
 
 def check_unique(record, line_no, rule, spec, state, _ctx: Context) -> list[Finding]:
+    """
+    R07 / R08 唯一性检查（行级，需要 state 跨行记忆）。
+
+    params: field 或 fields
+    state 里存 {值: 首次出现的行号}，重复时报"首次出现在第 N 行"。
+    复合键（多个字段）用 tuple 拼成键，所以 RG-01+IT-001 和 RG-01+IT-002 不算重复。
+    """
     single = rule.params.get("field")
     fields = [single] if single is not None else rule.params["fields"]
     parts = tuple(record.get(f, "") for f in fields)
@@ -184,6 +232,12 @@ def check_unique(record, line_no, rule, spec, state, _ctx: Context) -> list[Find
     return []
 
 def check_length(record, line_no, rule, spec, _state, _ctx: Context) -> list[Finding]:
+    """
+    R05 长度检查（行级，按闭区间）。
+
+    params: field 或 fields + min / max
+    长度用原始值 len(raw) 算（不 strip），空值归 R01 直接跳过。
+    """
     columns = spec["columns"]
     single = rule.params.get("field")
     fields = [single] if single is not None else rule.params["fields"]
@@ -216,6 +270,12 @@ def check_length(record, line_no, rule, spec, _state, _ctx: Context) -> list[Fin
     return findings
 
 def check_enum(record, line_no, rule, spec, _state, _ctx: Context) -> list[Finding]:
+    """
+    R06 枚举检查（行级）。
+
+    params: field 或 fields + values（必须是非空列表）
+    比较前两边都 strip，避免首尾空格误报。
+    """
     columns = spec["columns"]
     single = rule.params.get("field")
     fields = [single] if single is not None else rule.params["fields"]
@@ -248,6 +308,13 @@ def check_enum(record, line_no, rule, spec, _state, _ctx: Context) -> list[Findi
     return findings
 
 def check_regex(record, line_no, rule, spec, _state, _ctx: Context) -> list[Finding]:
+    """
+    R03 正则检查（行级）。
+
+    params: field 或 fields + pattern（写 YAML 时用单引号，免得 \d 被转义）
+    用 fullmatch 不是 match：ACT-12345 这类"前缀对、长度错"的必须抓到。
+    pattern 写坏了 → SchemaError，不让 re.error 冒到策划面前。
+    """
     columns = spec["columns"]
     single = rule.params.get("field")
     fields = [single] if single is not None else rule.params["fields"]
@@ -284,6 +351,12 @@ def check_regex(record, line_no, rule, spec, _state, _ctx: Context) -> list[Find
     return findings
 
 def check_datetime_order(record, line_no, rule, spec, _state, _ctx: Context) -> list[Finding]:
+    """
+    R09 时间先后检查（行级）。
+
+    params: start / end（字段名）
+    规则：end <= start 就报（相等也算错）。空值和格式错都归别人管，直接跳过。
+    """
     columns = spec["columns"]
 
     start_field = rule.params.get("start")
@@ -318,6 +391,13 @@ def check_datetime_order(record, line_no, rule, spec, _state, _ctx: Context) -> 
     )]
 
 def check_foreign_key(record, line_no, rule, spec, state, _ctx) -> list[Finding]:
+    """
+    R10 外键检查（行级，要查别的表）。
+
+    params: field + target_table + target_field
+    第一次调用时把目标表的键做成 set 存进 state，之后 O(1) 查。
+    空值归 R01；目标表没加载 / 参数缺失 → SchemaError。
+    """
     field = rule.params.get("field")
     target_table = rule.params.get("target_table")
     target_field = rule.params.get("target_field")
@@ -361,6 +441,14 @@ def check_foreign_key(record, line_no, rule, spec, state, _ctx) -> list[Finding]
 
 
 def check_overlap(spec, result, rule, _ctx) -> list[Finding]:
+    """
+    R11 时间重叠检查（表级，注册在 TABLE_HANDLERS）。
+
+    params: start / end / group_by / statuses
+    做法：按 group_by 分组 → 每组按开始时间排序 → 单遍扫描比较
+    （O(n log n)，rules.md 明文禁止 O(n²) 的两两比较）。
+    prev 永远保留"结束得更晚"的活动，否则 A 里套 B、C 时会漏掉 C。
+    """
     start_field = rule.params.get("start", "start_time")
     end_field = rule.params.get("end", "end_time")
     group_by = rule.params.get("group_by", "type")
@@ -411,6 +499,51 @@ def check_overlap(spec, result, rule, _ctx) -> list[Finding]:
     return findings
 
 
+def check_soft_threshold(record, line_no, rule, spec, _state, _ctx) -> list[Finding]:
+    """R12 软阈值（行级）：值 >= threshold 且 type 不在排除名单里 → warn。
+
+    和 R04 的区别：R04 是"越界必须改"，R12 是"合法但可疑，建议确认"。
+    """
+    single = rule.params.get("field")
+    if single is not None:
+        fields = [single]
+    else:
+        fields = rule.params.get("fields")
+        if not fields:
+            raise SchemaError(f"规则 {rule.id} 必须给 field 或 fields 参数")
+
+    threshold = _num(rule, "threshold")
+    upper = rule.params.get("upper")
+    exclude = rule.params.get("exclude_types") or []
+
+    findings: list[Finding] = []
+    for field in fields:
+        raw = record.get(field, "").strip()
+        if raw == "":
+            continue
+        value, err = to_float(raw)
+        if err is not None:
+            continue
+        assert value is not None
+
+        record_type = record.get("type", "").strip()
+        if record_type in exclude:
+            continue
+
+        if upper is not None and value > upper:
+            continue
+
+        if value >= threshold:
+            findings.append(Finding(
+                id=rule.id, kind=rule.kind, table=rule.table,
+                row=line_no, record_key=make_record_key(spec, record),
+                field=field, value=raw,
+                expected=f"低于 {threshold}，或在 {'/'.join(exclude) or '节日'} 中",
+                level=rule.level,
+            ))
+    return findings
+
+
 HANDLERS: dict[str, Handler] = {
     "required": check_required,
     "type": check_type,
@@ -422,6 +555,7 @@ HANDLERS: dict[str, Handler] = {
     "regex": check_regex,
     "datetime_order": check_datetime_order,
     "foreign_key": check_foreign_key,
+    "soft_threshold": check_soft_threshold,
 }
 
 TABLE_HANDLERS: dict[str, TableHandler] = {

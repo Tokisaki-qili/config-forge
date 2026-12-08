@@ -11,6 +11,17 @@ class SchemaError(Exception):
 
 @dataclass
 class ParseError:
+    """
+    单行数据的问题记录（不抛异常，攒起来最后一起报）。
+
+    字段：
+        file       文件名（如 activities.csv）
+        line_no    文件里的行号：表头是第 1 行，第一条数据是第 2 行
+        column     出问题的字段名（不是列号）
+        raw_value  原始值，原样保留，方便策划 Ctrl+F 定位
+        message    人话说明，只写"哪里不对"，级别由打印方加前缀
+        level      "error"（数据要改）或 "warning"（提示一下）
+    """
     file: str        # "activities.csv"
     line_no: int     # 文件里的真实行号：1 = 表头，2 = 第一条数据
     column: str      # 字段名，比如 "weight"
@@ -19,11 +30,20 @@ class ParseError:
     level: str = "error"   # 多余列是 warn
 
     def __str__(self) -> str:
+        """
+        渲染成一行可读文案：`activities.csv 第 3 行：weight=「1.5」超出范围`。
+        """
         return f"{self.file} 第 {self.line_no} 行：{self.column}=「{self.raw_value}」{self.message}"
 
 
 @dataclass
 class LoadResult:
+    """
+    一张表的加载结果。
+
+    records 只放"能用的数据行"（列名 → 原始字符串），
+    errors 只放"有问题的行"，两者永不混装 —— 这样 row_count 才是可信的。
+    """
     table: str = ""
     records: list[dict] = field(default_factory=list)
     line_nos: list[int] = field(default_factory=list)
@@ -37,6 +57,18 @@ class LoadResult:
 
 #`load_schema(path) -> dict`：读 `config/schema.yaml`，校验 `version` 存在、每张表有 `file` 和 `columns`
 def load_schema(path) -> dict:
+    """
+    读 schema.yaml 并做契约自检，返回整份配置 dict。
+
+    用法：
+        contract = load_schema("config/schema.yaml")
+        contract["tables"]["activities"]["columns"]
+
+    会检查（不合格直接 raise SchemaError）：
+        · 文件能解析成字典
+        · 有 tables（字典）、有 version
+        · 每张表有 file、有 columns（且是字典）
+    """
     with open(path, "r", encoding="utf-8-sig") as f:
         data = yaml.safe_load(f)
 
@@ -69,6 +101,18 @@ def load_schema(path) -> dict:
 
 
 def load_table(name, spec, data_dir) -> LoadResult:
+    """
+    读一张表的数据文件，返回 LoadResult。
+
+    用法：
+        result = load_table(name, spec, Path("data"))
+        result.records[0]      # {"activity_id": "ACT-0001", ...} 全是字符串
+        result.row_count       # 有效行数
+        result.errors          # 表头多列等提示（缺列会直接 raise）
+
+    三个参数：name 是表名（只用于报错），spec 是该表在 schema 里的配置，
+    data_dir 是数据目录（真实路径 = data_dir / Path(spec["file"]).name）。
+    """
     result = LoadResult(table=name)
     path = data_dir / Path(spec["file"]).name
 

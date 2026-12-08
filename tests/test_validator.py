@@ -849,3 +849,114 @@ def test_overlap_skips_rows_with_empty_time():
             ("ACT-0002", "festival", "live", "", "2026-10-03T00:00:00")]
 
     assert _run_ov(_ov_rule(), rows) == []
+
+def _st_rule(threshold=0.95, exclude=("festival",), upper=1.0):
+    params = {"field": "weight", "threshold": threshold,
+              "exclude_types": list(exclude)}
+    if upper is not None:
+        params["upper"] = upper
+    return Rule(
+        id="R12-activity-weight", kind="soft_threshold", table="activities", level="warn",
+        params=params,
+        message="{record}：非节日活动 weight={value}",
+    )
+
+
+def _st_spec():
+    return {
+        "primary_key": "activity_id",
+        "columns": {
+            "activity_id": {"type": "string"},
+            "type": {"type": "string"},
+            "weight": {"type": "float"},
+        },
+    }
+
+
+def _st_result(rows):
+    """rows: [(activity_id, type, weight), ...]"""
+    result = LoadResult(table="activities")
+    for i, (aid, typ, weight) in enumerate(rows, start=2):
+        result.records.append({"activity_id": aid, "type": typ, "weight": str(weight)})
+        result.line_nos.append(i)
+    return result
+
+
+def _run_st(rule, rows):
+    return validate_table(_st_spec(), _st_result(rows), [rule])
+
+def test_soft_threshold_warns_when_above():
+    """weight=0.98 + type=event → 1 条，level 是 warn"""
+    rows = [("ACT-0001", "event", 0.98)]
+
+    findings = _run_st(_st_rule(), rows)
+    assert len(findings) == 1
+    assert findings[0].level == "warn"
+
+def test_soft_threshold_exactly_at_threshold_warns():
+    """weight=0.95 → 也要报（>= 不是 >）"""
+    rows = [("ACT-0001", "event", 0.95)]
+
+    findings = _run_st(_st_rule(), rows)
+    assert len(findings) == 1
+    assert findings[0].level == "warn"
+
+def test_soft_threshold_below_threshold_passes():
+    """weight=0.94 → 0 条"""
+    rows = [("ACT-0001", "event", 0.94)]
+
+    findings = _run_st(_st_rule(), rows)
+    assert len(findings) == 0
+
+def test_soft_threshold_excludes_festival():
+    """festival + weight=0.99 → 0 条"""
+    rows = [("ACT-0001", "festival", 0.99)]
+
+    findings = _run_st(_st_rule(), rows)
+    assert len(findings) == 0
+
+def test_soft_threshold_skips_empty_weight():
+    """weight="" → 0 条，而且不许崩"""
+    rows = [("ACT-0001", "event", "")]
+
+    findings = _run_st(_st_rule(), rows)
+    assert len(findings) == 0
+
+
+def test_soft_threshold_skips_value_above_upper():
+    """weight=1.5 已越界，归 R04；R12 不能再报一遍（rules.md 第 3 条：别刷屏）。"""
+    rows = [("ACT-0001", "event", 1.5)]
+
+    assert _run_st(_st_rule(), rows) == []
+
+
+def test_soft_threshold_upper_boundary_still_warns():
+    """正好等于 upper=1.0 → 仍要报（边界判断用 >，不是 >=）。"""
+    rows = [("ACT-0001", "event", 1.0)]
+
+    assert len(_run_st(_st_rule(), rows)) == 1
+
+
+def test_soft_threshold_without_upper_always_warns():
+    """YAML 没写 upper 时保持旧行为：超多少都报，不静默丢。"""
+    rows = [("ACT-0001", "event", 1.5)]
+
+    assert len(_run_st(_st_rule(upper=None), rows)) == 1
+
+
+def test_soft_threshold_requires_field_params():
+    """field 和 fields 都没写 → SchemaError，别静默返回空列表。"""
+    rule = _st_rule()
+    rule.params.pop("field")
+
+    with pytest.raises(SchemaError) as exc:
+        _run_st(rule, [("ACT-0001", "event", 0.98)])
+
+    assert "R12-activity-weight" in str(exc.value)
+
+
+def test_soft_threshold_skips_non_numeric_weight():
+    """weight='abc' → 归 R02，这里闭嘴（不然同一个格子报两遍）。"""
+    rows = [("ACT-0001", "event", "abc")]
+
+    assert _run_st(_st_rule(), rows) == []

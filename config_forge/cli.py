@@ -10,6 +10,9 @@ from config_forge.loader import SchemaError, load_schema, load_table
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """
+    登记命令行参数：--schema / --data / --rules（都可带默认值）。
+    """
     parser = argparse.ArgumentParser(
         prog="config_forge",
         description="读取配置表，输出统计数据"
@@ -21,6 +24,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _configure_utf8(stream) -> None:
+    """
+    把输出流切成 UTF-8，防 Windows 控制台 GBK 把中文打成乱码。
+
+    用 getattr 取 reconfigure，是为了让 Pylance 不报"TextIO 没有该属性"。
+    """
     reconfigure = getattr(stream, "reconfigure", None)
     if reconfigure is None:
         return
@@ -31,6 +39,12 @@ def _configure_utf8(stream) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """
+    手写入口，返回退出码（0 = 干净，1 = 有 error，2 = 文件/配置问题）。
+
+    流程：读 schema → 读全部表 → 读规则 → 建 Context → 逐表校验 → 打报告。
+    所有异常在这里被翻译成人话，接住后 return 2，不再往上抛。
+    """
     _configure_utf8(sys.stdout)
     _configure_utf8(sys.stderr)
 
