@@ -201,7 +201,8 @@ def check_range(record: dict, line_no: int, rule: Rule, spec: dict, _state: dict
             findings.append(Finding(
                 id=rule.id, kind=rule.kind, table=rule.table, row=line_no,
                 record_key=key, field=field, value=raw,
-                expected=f"[{min_value}, {max_value}]", level=rule.level,
+                expected=_range_text(min_value, max_value, declared),
+                level=rule.level,
             ))
 
     return findings
@@ -543,6 +544,16 @@ def check_soft_threshold(record, line_no, rule, spec, _state, _ctx) -> list[Find
             ))
     return findings
 
+
+
+def _range_text(low: float, high: float, declared: str) -> str:
+    """按列声明类型渲染区间：int 列不显示 .0，float 列保留。
+
+    声明类型是 int 却印成 [1.0, 999.0]，会让人误以为字段是浮点。
+    """
+    if declared == "int":
+        return f"[{int(low)}, {int(high)}]"
+    return f"[{low}, {high}]"
 
 HANDLERS: dict[str, Handler] = {
     "required": check_required,
