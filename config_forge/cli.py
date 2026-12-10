@@ -1,4 +1,4 @@
-from config_forge.rules import load_rules
+from config_forge.rules import Finding, load_rules
 from config_forge.validator import HANDLERS, TABLE_HANDLERS, Context, validate_table
 import argparse
 import sys
@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from config_forge.loader import SchemaError, load_schema, load_table
+from config_forge.report import build_report, write_report
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -19,6 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--schema", required=True, type=Path, help="schema.yaml的路径 例如：config/schema.yaml")
     parser.add_argument("--data", default=Path("data"), type=Path, help="数据表所在目录，默认 data")
+    parser.add_argument("--out", type=Path, default=None, help="把报告写成 JSON 文件（默认不写）")
     parser.add_argument("--rules", type=Path, default=Path("config/rules.yaml"),help="规则文件路径（默认 config/rules.yaml）")
     return parser
 
@@ -65,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"schema: {args.schema} (version {contract.get('version')}, tables: {len(contract['tables'])} 张表)")
 
     total_rows = total_errors = total_warnings = 0
+    all_findings: list[Finding] = []
 
     try:
         all_rules = load_rules(args.rules)
@@ -104,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             findings = validate_table(spec, result, usable, ctx)
+            all_findings.extend(findings)
         except SchemaError as exc:
             print(f"规则校验出错：{exc}", file=sys.stderr)
             return 2
@@ -128,7 +132,18 @@ def main(argv: list[str] | None = None) -> int:
                   f"{f.field}=「{f.value}」（{f.record_key}）应{f.expected}")
 
 
-    print(f"合计：{total_rows}行 {total_errors}错误 {total_warnings}警告")
+    print(f"合计：{len(tables)}张表 {total_rows}条记录 {total_errors}错误 {total_warnings}警告")
+
+
+    if args.out:
+        report = build_report(tables, all_findings)
+        try:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            write_report(report, args.out)
+        except OSError as exc:
+            print(f"写报告失败：{exc}", file=sys.stderr)
+            return 2
+        print(f"报告已写入：{args.out}")
 
     if total_errors:
         return 1

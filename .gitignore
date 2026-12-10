@@ -6,3 +6,4 @@ report/
 *.egg-info/
 .coverage
 htmlcov/
+report.json

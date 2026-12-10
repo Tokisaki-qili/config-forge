@@ -850,7 +850,11 @@ def test_overlap_skips_rows_with_empty_time():
 
     assert _run_ov(_ov_rule(), rows) == []
 
-def _st_rule(threshold=0.95, exclude=("festival",), upper=1.0):
+def _st_rule(
+    threshold: float = 0.95,
+    exclude: tuple[str, ...] = ("festival",),
+    upper: float | None = 1.0,
+) -> Rule:
     params = {"field": "weight", "threshold": threshold,
               "exclude_types": list(exclude)}
     if upper is not None:
