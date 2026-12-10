@@ -1,0 +1,38 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 拉代码
+        uses: actions/checkout@v4
+
+      - name: 装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 跑单元测试
+        run: python -m pytest -q
+
+      - name: 端到端冒烟（真数据必须 10 error / 1 warn）
+        run: |
+          set +e
+          python -m config_forge.cli --schema config/schema.yaml --data data --rules config/rules.yaml --out report.json
+          code=$?
+          set -e
+          echo "cli 退出码 = $code"
+          [ "$code" -eq 1 ]
+          python -c 'import json;r=json.load(open("report.json",encoding="utf-8"));assert r["summary"]=={"tables":3,"rows":13,"errors":10,"warnings":1}, r["summary"]'
