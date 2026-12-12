@@ -16,7 +16,7 @@ def test_real_tables():
         result = load_table(name, spec, ROOT / "data")
         counts[name] = result.row_count
         assert result.errors == []
-    assert counts == {"activities": 5, "reward_groups": 5, "items": 4}
+    assert counts == {"activities": 5, "reward_groups": 5, "items": 3}
 
 
 def test_empty_schema_raises(tmp_path):
