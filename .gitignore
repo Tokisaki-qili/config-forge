@@ -2,7 +2,7 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
-report/
+report/*.json
 *.egg-info/
 .coverage
 htmlcov/

@@ -24,6 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--server", type=Path, default=None, help="服务端下发的配置 JSON，给了就比对一致性")
     parser.add_argument("--out", type=Path, default=None, help="把报告写成 JSON 文件（默认不写）")
     parser.add_argument("--rules", type=Path, default=Path("config/rules.yaml"),help="规则文件路径（默认 config/rules.yaml）")
+    parser.add_argument("--stats", action="store_true", help="打印每条规则的调用次数、命中数与耗时")
     return parser
 
 
@@ -152,9 +153,15 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"合计：{len(tables)}张表 {total_rows}条记录 {total_errors}错误 {total_warnings}警告")
 
+    if args.stats:
+        print()
+        print(f"{'规则':<22}{'kind':<16}{'调用':>4}{'命中':>4}{'耗时':>10}")
+        for rid, st in sorted(ctx.stats.items()):
+            print(f"{rid:<22}{st.kind:<16}{st.runs:>4}{st.hits:>4}{st.ms:>8.2f}ms")
+
 
     if args.out:
-        report = build_report(tables, all_findings)
+        report = build_report(tables, all_findings, ctx.stats)
         try:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             write_report(report, args.out)

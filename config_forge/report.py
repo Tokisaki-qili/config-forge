@@ -15,8 +15,12 @@ from config_forge.loader import LoadResult
 from config_forge.rules import Finding
 
 
-def build_report(results: dict[str, LoadResult], findings: list[Finding]) -> dict:
-    """参数：每张表的结果 + 全部规则发现。返回：可以直接 json.dumps 的字典。"""
+def build_report(results: dict[str, LoadResult], findings: list[Finding],
+                 stats: dict | None = None) -> dict:
+    """参数：每张表的结果 + 全部规则发现（+ 可选的规则运行统计）。
+
+    返回：可以直接 json.dumps 的字典。
+    """
 
     # ① 每张表一行统计
     tables: dict[str, dict[str, int]] = {}
@@ -46,7 +50,22 @@ def build_report(results: dict[str, LoadResult], findings: list[Finding]) -> dic
     }
 
     # ④ 四个键，交给 write_report
-    return {"summary": summary, "tables": tables, "parse_errors": parse_errors, "findings": [asdict(f) for f in findings]}
+    report: dict = {
+        "summary": summary,
+        "tables": tables,
+        "parse_errors": parse_errors,
+        "findings": [asdict(f) for f in findings],
+    }
+
+    # ⑤ 度量：给了 stats 才写，保持旧报告格式兼容
+    if stats:
+        report["stats"] = {
+            rid: {"kind": st.kind, "runs": st.runs, "hits": st.hits,
+                  "ms": round(st.ms, 3)}
+            for rid, st in sorted(stats.items())
+        }
+
+    return report
 
 
 def write_report(report: dict, path: Path) -> None:

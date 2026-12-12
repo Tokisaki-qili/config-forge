@@ -1,9 +1,23 @@
+import time
+from dataclasses import dataclass, field
 from collections.abc import Callable
+from dataclasses import dataclass, field
 import re
+import time
+
 from config_forge.loader import LoadResult, SchemaError
-from config_forge.rules import Rule, Finding
 from config_forge.model import to_datetime, to_float, to_int
-from dataclasses import dataclass
+from config_forge.rules import Rule, Finding
+
+
+@dataclass
+class RuleStat:
+    """一条规则的运行记录：调用几次、抓到几条、花了多少毫秒。"""
+    rule_id: str
+    kind: str
+    runs: int = 0
+    hits: int = 0
+    ms: float = 0.0
 
 
 @dataclass
@@ -12,9 +26,20 @@ class Context:
 
     contract: load_schema 的结果（含所有表的 spec）
     tables:   表名 -> 已加载的 LoadResult（R10 外键要查别的表）
+    stats:    规则 id -> 运行记录；validate_table 每调一次规则就记一笔
     """
     contract: dict
     tables: dict[str, LoadResult]
+    stats: dict[str, RuleStat] = field(default_factory=dict)
+
+@dataclass
+class RuleStat:
+    """一条规则的运行记录：调用几次、抓到几条、花了多少毫秒。"""
+    rule_id: str
+    kind: str
+    runs: int = 0
+    hits: int = 0
+    ms: float = 0.0
 
 
 HandlerState = dict
@@ -90,13 +115,25 @@ def validate_table(spec: dict, result: LoadResult, rules: list[Rule],
             handler = HANDLERS.get(rule.kind)
             if handler is None:
                 continue
-            findings.extend(handler(record, line_no, rule, spec,
-                                    state.setdefault(rule.id, {}), ctx))
+            stat = ctx.stats.setdefault(rule.id, RuleStat(rule.id, rule.kind))
+            t0 = time.perf_counter()
+            got = handler(record, line_no, rule, spec,
+                          state.setdefault(rule.id, {}), ctx)
+            stat.ms += (time.perf_counter() - t0) * 1000
+            stat.runs += 1
+            stat.hits += len(got)
+            findings.extend(got)
 
     for rule in rules:
         table_handler = TABLE_HANDLERS.get(rule.kind)
         if table_handler is not None:
-            findings.extend(table_handler(spec, result, rule, ctx))
+            stat = ctx.stats.setdefault(rule.id, RuleStat(rule.id, rule.kind))
+            t0 = time.perf_counter()
+            got = table_handler(spec, result, rule, ctx)
+            stat.ms += (time.perf_counter() - t0) * 1000
+            stat.runs += 1
+            stat.hits += len(got)
+            findings.extend(got)
 
     return findings
 
@@ -312,7 +349,7 @@ def check_regex(record, line_no, rule, spec, _state, _ctx: Context) -> list[Find
     """
     R03 正则检查（行级）。
 
-    params: field 或 fields + pattern（写 YAML 时用单引号，免得 \d 被转义）
+    params: field 或 fields + pattern（写 YAML 时用单引号，免得 \\d 被转义）
     用 fullmatch 不是 match：ACT-12345 这类"前缀对、长度错"的必须抓到。
     pattern 写坏了 → SchemaError，不让 re.error 冒到策划面前。
     """
