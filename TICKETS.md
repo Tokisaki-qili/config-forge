@@ -26,9 +26,9 @@
 | Sprint | 工时 | 主题 | 状态 | 交付物（能演示的东西） |
 |---|---|---|---|---|
 | 0 | 3–4 天 | 骨架与数据契约 | ✅ 完成 | `python -m config_forge.cli` 能读三张表并报行数 |
-| 1 | 5 天 | 校验引擎 v1 | ✅ C1-1 完成 / ⬜ C1-2 | 12 条规则驱动 + `report.json` |
+| 1 | 5 天 | 校验引擎 v1 | ✅ C1-1 / C1-2 完成 | 12 条规则驱动 + `report.json` |
 | 2 | 5 天 | 关系与冲突 | ✅ 完成 | 外键 + 时间重叠（策划版 Markdown 并入 C1-2） |
-| **C1.5** | 2 天 | 数据侧收尾 | ⬜ **下一步** | CI + 配置一致性比对 + 缺陷单 / 用例文档 |
+| **C1.5** | 2 天 | 数据侧收尾 | ✅ C1.5-1 完成 / ⬜ C1.5-2 | CI + 配置一致性比对 + 缺陷单 / 用例文档 |
 | 4 | 0.5 天 | 度量 | ⬜ | 读 `report.json` 出指标（错误分布 / 耗时 / 漏报对比） |
 | 6 | 0.5 天 | 演示与包装 | ⬜ | 5 分钟 demo 脚本 + README + 简历 bullet |
 | C7 | 4 周·每周 3–4h | 运行时质量练习 | ⬜ 可选 | adb / 抓包 / PerfDog 笔记（不进代码库） |
@@ -189,7 +189,7 @@ ticket：C1-1
 > **组长追加（2026-12-10）**。理由：C1-1 已经能回答"这张配置表能不能信"，但还差三样才算**工具链**：能被 CI 调用、能发现前后端配置不一致、能证明你会写缺陷单。
 > 位置：C1-2 完成后立刻做。
 
-### C1.5-1 GitHub Actions 门禁（30 分钟）
+### C1.5-1 GitHub Actions 门禁（30 分钟）✅
 
 - `.github/workflows/test.yml`：`ubuntu-latest` + `actions/setup-python@v5`（`python-version: "3.12"`）+ `pip install -r requirements.txt` + `python -m pytest -q`
 - README 顶部挂状态徽章

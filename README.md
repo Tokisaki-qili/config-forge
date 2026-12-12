@@ -1,5 +1,7 @@
 # config-forge
 
+[![tests](https://github.com/Tokisaki-qili/config-forge/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Tokisaki-qili/config-forge/actions/workflows/test.yml)
+
 > 游戏配置表的质量门禁：**规则引擎兜底，报错说到策划能改**。
 
 配置表（活动、奖励组、道具）在导进引擎之前，没人能一眼看出哪里错了。
