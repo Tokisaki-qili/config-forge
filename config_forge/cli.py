@@ -1,4 +1,5 @@
 from config_forge.rules import Finding, load_rules
+from config_forge.compare import compare_table, load_server
 from config_forge.validator import HANDLERS, TABLE_HANDLERS, Context, validate_table
 import argparse
 import sys
@@ -20,6 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--schema", required=True, type=Path, help="schema.yaml的路径 例如：config/schema.yaml")
     parser.add_argument("--data", default=Path("data"), type=Path, help="数据表所在目录，默认 data")
+    parser.add_argument("--server", type=Path, default=None, help="服务端下发的配置 JSON，给了就比对一致性")
     parser.add_argument("--out", type=Path, default=None, help="把报告写成 JSON 文件（默认不写）")
     parser.add_argument("--rules", type=Path, default=Path("config/rules.yaml"),help="规则文件路径（默认 config/rules.yaml）")
     return parser
@@ -130,6 +132,22 @@ def main(argv: list[str] | None = None) -> int:
         for f in rule_errs + rule_warns:
             print(f"  [{f.level}] {f.table} 第 {f.row} 行："
                   f"{f.field}=「{f.value}」（{f.record_key}）应{f.expected}")
+    if args.server:
+        try:
+            server_tables = load_server(args.server)
+        except SchemaError as exc:
+            print(f"读取服务端配置失败：{exc}", file=sys.stderr)
+            return 2
+        for name, rows in server_tables.items():
+            if name not in contract["tables"]:
+                print(f"服务端配置里有未定义的表：{name}", file=sys.stderr)
+                return 2
+            diffs = compare_table(name, contract["tables"][name], tables[name], rows)
+            all_findings.extend(diffs)
+            for d in diffs:
+                print(f"  [{d.level}] {d.table} {d.record_key}：{d.field}={d.value}（{d.expected}）")
+            total_errors += sum(1 for d in diffs if d.level == "error")
+            total_warnings += sum(1 for d in diffs if d.level == "warn")
 
 
     print(f"合计：{len(tables)}张表 {total_rows}条记录 {total_errors}错误 {total_warnings}警告")

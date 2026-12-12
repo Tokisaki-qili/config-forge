@@ -1,0 +1,25 @@
+{
+  "tables": {
+    "items": [
+      {
+        "item_id": "IT-002",
+        "name": "宝石",
+        "quality": "rare",
+        "stack": "1"
+      },
+      {
+        "item_id": "IT-003",
+        "name": "体力药水",
+        "quality": "common",
+        "stack": "999"
+      },
+      {
+        "item_id": "IT-999",
+        "name": "幽灵道具",
+        "type": "consumable",
+        "quality": "common",
+        "stack": "1"
+      }
+    ]
+  }
+}

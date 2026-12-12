@@ -196,7 +196,7 @@ tests/
 ## 测试
 
 ```bash
-python -m pytest -q                        # 118 passed
+python -m pytest -q                        # 127 passed
 python -m pytest --cov=config_forge --cov-report=term-missing
 ```
 
