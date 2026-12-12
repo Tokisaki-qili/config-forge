@@ -45,13 +45,18 @@ exit=1
 git clone https://github.com/Tokisaki-qili/config-forge.git
 cd config-forge
 
-python -m pip install -r requirements.txt
+# 两种用法，任选其一
+python -m pip install -e .                  # 装成包：之后直接用 config-forge 命令
+python -m pip install -r requirements.txt   # 不装：用 python -m config_forge.cli
 
 # 跑一遍校验（有错时退出码为 1）
-python -m config_forge.cli --schema config/schema.yaml --data data --rules config/rules.yaml
+config-forge --schema config/schema.yaml --data data --rules config/rules.yaml
+
+# 看每条规则跑了多少次、抓到几条、耗时多少
+config-forge --schema config/schema.yaml --data data --stats
 
 # 跑测试
-python -m pytest -q
+python -m pytest
 ```
 
 要求 Python 3.10+。第三方依赖只有 `pyyaml`（读配置）和 `pytest`（测试），
@@ -166,6 +171,7 @@ if cur[1] > prev[1]:
 ## 项目结构
 
 ```
+pyproject.toml         打包配置（pip install -e . 后得到 config-forge 命令）
 config/
   schema.yaml          三张表的列、类型、主键
   rules.yaml           12 条规则的 YAML 声明（20 条配置项）
@@ -184,11 +190,17 @@ docs/
   rules.md             12 条规则的口径与文案要求
   schema.md            字段契约
   人手校验记录.md       第一周不做代码、纯手工找茬的记录
+report/
+  metrics.md           度量指标（一次真实运行的产出，含耗时与错误分布）
 tests/
   test_loader.py       15 条
   test_model.py        18 条
-  test_rules.py        7 条
+  test_rules.py         7 条
   test_validator.py    78 条
+  test_report.py        3 条
+  test_compare.py       6 条
+  test_stats.py         5 条
+  test_baseline.py      1 条
 ```
 
 ---
@@ -196,11 +208,12 @@ tests/
 ## 测试
 
 ```bash
-python -m pytest -q                        # 128 passed
+python -m pytest                           # 133 passed
 python -m pytest --cov=config_forge --cov-report=term-missing
 ```
 
-`loader` / `model` / `rules` / `validator` 覆盖率 100%，`cli.py` 留给 C1.5（测试工程化）。
+`loader` / `model` / `rules` / `validator` / `report` 覆盖率 100%，`cli.py` 仍是 0% ——
+命令行入口的验证靠端到端手跑（见 `docs/demo.md`），没写 subprocess 测试。
 
 测试用例集中覆盖的东西，正好是这类工具最容易翻车的地方：
 
@@ -226,8 +239,10 @@ python -m pytest --cov=config_forge --cov-report=term-missing
 |---|---|---|
 | C0 | 装载层：`loader` + `model` + CLI 打印统计 | ✅ |
 | C1-1 | 规则引擎：12 条规则全部落地 | ✅ |
-| C1-2 | 报告层：`--out report.json` + 退出码语义 | 进行中 |
-| C1.5 | 测试工程化：CI 门禁、配置一致性比对、缺陷单与用例文档 | 待排 |
+| C1-2 | 报告层：`--out report.json` + 退出码语义 | ✅ |
+| C1.5 | 测试工程化：CI 门禁、配置一致性比对、用例与缺陷单文档 | ✅ |
+| Sprint 4 | 度量：`--stats` 规则耗时统计 + `report/metrics.md` | ✅ |
+| Sprint 6 | 打包：`pyproject.toml` + `config-forge` 命令 | ✅ |
 | C7 | 运行时质量练习（不进代码库）：adb / 抓包 / PerfDog 笔记 | 可选 |
 
 ---
