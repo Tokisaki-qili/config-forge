@@ -1,9 +1,7 @@
-import time
-from dataclasses import dataclass, field
-from collections.abc import Callable
-from dataclasses import dataclass, field
 import re
 import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from config_forge.loader import LoadResult, SchemaError
 from config_forge.model import to_datetime, to_float, to_int
@@ -31,16 +29,6 @@ class Context:
     contract: dict
     tables: dict[str, LoadResult]
     stats: dict[str, RuleStat] = field(default_factory=dict)
-
-@dataclass
-class RuleStat:
-    """一条规则的运行记录：调用几次、抓到几条、花了多少毫秒。"""
-    rule_id: str
-    kind: str
-    runs: int = 0
-    hits: int = 0
-    ms: float = 0.0
-
 
 HandlerState = dict
 Handler = Callable[[dict, int, Rule, dict, HandlerState, Context], list[Finding]]
